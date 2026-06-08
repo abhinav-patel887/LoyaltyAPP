@@ -35,7 +35,7 @@ const fontBody = "'Plus Jakarta Sans', system-ui, sans-serif"
 
 const routes = { home: '/', register: '/register', forgot: '/forgot-password' } as const
 
-const LOGO_SRC = '/logo.png'
+const LOGO_SRC = '/Logooo.png'
 const FONTS_HREF =
   'https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap'
 
@@ -89,7 +89,7 @@ export default function Login() {
       {/* ============================== Top bar ============================== */}
       <header style={{ ...wrap, position: 'relative', zIndex: 10, display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '26px 28px' }}>
         <Link href={routes.home} style={{ display: 'flex', alignItems: 'center', gap: 9, textDecoration: 'none' }}>
-          {logoError ? <OrbitMark /> : <img src={LOGO_SRC} alt="Orbitly" style={{ height: 40, width: 'auto', display: 'block' }} onError={() => setLogoError(true)} />}
+          {logoError ? <OrbitMark /> : <img src={LOGO_SRC} alt="Orbitly" style={{ height: 50, width: 56, display: 'block' }} onError={() => setLogoError(true)} />}
           <span style={{ fontFamily: fontDisplay, fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', color: colors.midnight }}>Orbitly</span>
         </Link>
 
@@ -109,9 +109,9 @@ export default function Login() {
             style={{ background: colors.white, borderRadius: 24, padding: '38px 34px', boxShadow: '0 40px 90px -40px rgba(76,29,149,0.35)', border: `1px solid ${colors.lavenderWhite}` }}
           >
             {/* Secure-login badge */}
-            <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 56, height: 56, margin: '0 auto', borderRadius: 16, background: `linear-gradient(135deg, ${colors.authority}, ${colors.vivid})`, boxShadow: '0 12px 28px -10px rgba(124,58,237,0.6)' }}>
+            {/* <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 56, height: 56, margin: '0 auto', borderRadius: 16, background: `linear-gradient(135deg, ${colors.authority}, ${colors.vivid})`, boxShadow: '0 12px 28px -10px rgba(124,58,237,0.6)' }}>
               <Lock size={24} strokeWidth={2.2} style={{ color: '#fff' }} />
-            </span>
+            </span> */}
 
             <h1 style={{ fontFamily: fontDisplay, margin: '20px 0 0', fontSize: 27, fontWeight: 800, textAlign: 'center', letterSpacing: '-0.02em', color: colors.midnight }}>
               Welcome back

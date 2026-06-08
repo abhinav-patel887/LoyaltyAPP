@@ -411,7 +411,7 @@ function FinalCta({ wrap }: { wrap: CSSProperties }) {
           <div>
             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 50 }}>
               <Link
-                href={routes.login}
+                href={routes.register}
                 className="orb-cta-grad"
                 style={{
                   display: 'inline-flex', alignItems: 'center', gap: 8, borderRadius: 11, padding: '11px 20px',
