@@ -1,5 +1,6 @@
+// app/api/business/route.ts
 import { NextRequest, NextResponse } from 'next/server'
-import { db } from '@/lib/db'
+import { db, toPublicBusiness } from '@/lib/db'
 import { verifyToken } from '@/lib/auth'
 
 function getBizFromToken(req: NextRequest) {
@@ -11,16 +12,16 @@ function getBizFromToken(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  // Public lookup by ?id= (used by customer scan page to show business name early)
+  // Public lookup by ?id= (customer scan page shows the business name early)
   const publicId = req.nextUrl.searchParams.get('id')
   if (publicId) {
     const business = db.findBusinessById(publicId)
     if (!business) return NextResponse.json({ error: 'Not found' }, { status: 404 })
-    // Only return safe public fields
-    return NextResponse.json({ business: { id: business.id, name: business.name, address: business.address, stampGoal: business.stampGoal, rewardText: business.rewardText } })
+    return NextResponse.json({
+      business: { id: business.id, name: business.name, address: business.address, stampGoal: business.stampGoal, rewardText: business.rewardText },
+    })
   }
 
-  // Authenticated business dashboard lookup
   const t = getBizFromToken(req)
   if (!t) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
@@ -32,21 +33,21 @@ export async function GET(req: NextRequest) {
   const pending = db.getPendingRequests(t.businessId)
   const activity = db.getRecentActivity(t.businessId)
 
-  return NextResponse.json({ business, stats, customers, pending, activity })
+  return NextResponse.json({ business: toPublicBusiness(business), stats, customers, pending, activity })
 }
-
 
 export async function PATCH(req: NextRequest) {
   const t = getBizFromToken(req)
   if (!t) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const data = await req.json()
-  const allowed = ['name', 'address', 'city', 'stampGoal', 'minAmount', 'rewardText']
+  const allowed = ['name', 'ownerName', 'businessType', 'address', 'city', 'stampGoal', 'minAmount', 'rewardText']
   const update: Record<string, unknown> = {}
   for (const key of allowed) {
     if (data[key] !== undefined) update[key] = data[key]
   }
 
   const business = db.updateBusiness(t.businessId, update)
-  return NextResponse.json({ business })
+  if (!business) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+  return NextResponse.json({ business: toPublicBusiness(business) })
 }

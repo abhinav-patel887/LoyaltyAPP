@@ -1,7 +1,21 @@
 'use client'
 import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
+import {
+  LayoutGrid, ClipboardList, Users, Star, Gift, BarChart3, Store, Settings as SettingsIcon,
+  ChevronDown, Menu, ArrowRight, ArrowUpRight, LogOut, Coffee, SlidersHorizontal, type LucideIcon,
+} from 'lucide-react'
 import type { Business, Customer, StampRequest } from '@/lib/db'
+
+/**
+ * Orbitly — Owner Dashboard (redesigned to match the brand)
+ * Keeps the original data logic (API, polling, approve/reject, redeem, settings).
+ * Pure inline styles + a small <style> block. No Tailwind required.
+ * Suggested path: app/dashboard/page.tsx   ·   Icons: npm i lucide-react
+ */
+
+const LOGO_SRC = '/Logooo.png'
+
 
 interface DashData {
   business: Business
@@ -11,10 +25,81 @@ interface DashData {
   activity: StampRequest[]
 }
 
+/* ---------------------------------- Theme ---------------------------------- */
+
+const authority = '#6D28D9'
+const vivid = '#7C3AED'
+const lavenderTint = 'rgba(124,58,237,0.10)'
+const DARK = '#1B1533'
+const MUT = '#6B7185'
+const LINE = '#ECEAF4'
+const PAGE = '#F7F6FB'
+const SURFACE = '#FFFFFF'
+const GREEN = '#16A34A'
+const GREENBG = 'rgba(22,163,74,0.12)'
+const DANGER = '#E5484D'
+const fontDisplay = "'Sora', system-ui, sans-serif"
+const fontBody = "'Plus Jakarta Sans', system-ui, sans-serif"
+
+type ViewKey = 'dashboard' | 'requests' | 'customers' | 'loyalty' | 'rewards' | 'analytics' | 'profile' | 'settings'
+const NAV: ReadonlyArray<{ key: ViewKey; label: string; Icon: LucideIcon }> = [
+  { key: 'dashboard', label: 'Dashboard', Icon: LayoutGrid },
+  { key: 'requests', label: 'Stamp Requests', Icon: ClipboardList },
+  { key: 'customers', label: 'Customers', Icon: Users },
+  { key: 'loyalty', label: 'Loyalty Program', Icon: Star },
+  { key: 'rewards', label: 'Rewards', Icon: Gift },
+  { key: 'analytics', label: 'Analytics', Icon: BarChart3 },
+  { key: 'profile', label: 'Business Profile', Icon: Store },
+  { key: 'settings', label: 'Settings', Icon: SettingsIcon },
+]
+
+/* Placeholder trend figures — wire these to real period-over-period data later. */
+const TRENDS = ['+18.5%', '+22.1%', '+15.5%', '+12.7%'] as const
+
+/* --------------------------------- Helpers --------------------------------- */
+
+const AVATAR_COLORS = ['#7C3AED', '#6D28D9', '#9333EA', '#8B5CF6', '#A855F7', '#6366F1']
+function initialOf(name?: string, fallback?: string) {
+  const s = (name || fallback || '?').trim()
+  return (s[0] || '?').toUpperCase()
+}
+function avatarColor(seed?: string) {
+  const s = seed || ''
+  let h = 0
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0
+  return AVATAR_COLORS[h % AVATAR_COLORS.length]
+}
+function timeAgo(iso?: string) {
+  if (!iso) return ''
+  const ms = Date.now() - new Date(iso).getTime()
+  const m = Math.floor(ms / 60000)
+  if (m < 1) return 'just now'
+  if (m < 60) return `${m} min ago`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h} hr ago`
+  return `${Math.floor(h / 24)} d ago`
+}
+
+function useBrandFonts() {
+  useEffect(() => {
+    const id = 'orbitly-fonts'
+    if (document.getElementById(id)) return
+    const link = document.createElement('link')
+    link.id = id; link.rel = 'stylesheet'
+    link.href = 'https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap'
+    document.head.appendChild(link)
+  }, [])
+}
+
+/* ----------------------------------- Page ---------------------------------- */
+
 export default function Dashboard() {
+  useBrandFonts()
   const router = useRouter()
   const [data, setData] = useState<DashData | null>(null)
-  const [tab, setTab] = useState<'pending' | 'customers' | 'settings'>('pending')
+  const [view, setView] = useState<ViewKey>('dashboard')
+  const [sidebarOpen, setSidebarOpen] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [billAmounts, setBillAmounts] = useState<Record<string, string>>({})
@@ -46,10 +131,7 @@ export default function Dashboard() {
   }, [token, router])
 
   useEffect(() => { fetchData() }, [fetchData])
-  useEffect(() => {
-    const iv = setInterval(fetchData, 5000) // Poll for pending requests
-    return () => clearInterval(iv)
-  }, [fetchData])
+  useEffect(() => { const iv = setInterval(fetchData, 5000); return () => clearInterval(iv) }, [fetchData])
 
   async function resolve(requestId: string, action: 'approved' | 'rejected') {
     const bill = parseInt(billAmounts[requestId] || '0')
@@ -60,35 +142,29 @@ export default function Dashboard() {
       await fetch('/api/stamps', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ requestId, action, billAmount: bill })
+        body: JSON.stringify({ requestId, action, billAmount: bill }),
       })
       await fetchData()
-      if (action === 'approved') {
-        showToast(`✓ Stamp confirmed for ${req?.customerName || req?.customerPhone || 'customer'}`, 'success')
-      } else {
-        showToast(`✗ Request rejected for ${req?.customerName || req?.customerPhone || 'customer'}`, 'error')
-      }
+      showToast(action === 'approved'
+        ? `Stamp confirmed for ${req?.customerName || req?.customerPhone || 'customer'}`
+        : `Request rejected for ${req?.customerName || req?.customerPhone || 'customer'}`, action === 'approved' ? 'success' : 'error')
     } finally { setActionLoading(null) }
   }
 
   async function redeem(customerId: string) {
-    const amountStr = window.prompt("How much did the customer save today? (₹)")
-    if (amountStr === null) return // cancelled
+    const amountStr = window.prompt('How much did the customer save today? (₹)')
+    if (amountStr === null) return
     const savedAmount = parseInt(amountStr, 10)
-    if (isNaN(savedAmount) || savedAmount < 0) {
-      showToast("Please enter a valid amount", "error")
-      return
-    }
-
+    if (isNaN(savedAmount) || savedAmount < 0) { showToast('Please enter a valid amount', 'error'); return }
     setActionLoading(customerId)
     try {
       await fetch('/api/stamps/redeem', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ customerId, savedAmount })
+        body: JSON.stringify({ customerId, savedAmount }),
       })
       await fetchData()
-      showToast(`✓ Reward redeemed (₹${savedAmount} saved)`, "success")
+      showToast(`Reward redeemed (₹${savedAmount} saved)`, 'success')
     } finally { setActionLoading(null) }
   }
 
@@ -96,307 +172,503 @@ export default function Dashboard() {
     await fetch('/api/business', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify(settingsForm)
+      body: JSON.stringify(settingsForm),
     })
     setSettingsSaved(true)
     setTimeout(() => setSettingsSaved(false), 2500)
     await fetchData()
   }
 
+  function signOut() { localStorage.removeItem('biz_token'); router.push('/login') }
+  function go(v: ViewKey) { setView(v); setSidebarOpen(false) }
+
   if (loading) return (
-    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'var(--c-bg)' }}>
+    <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: PAGE }}>
+      <DashStyles />
       <div style={{ textAlign: 'center' }}>
-        <div className="spinner spinner-dark" style={{ marginBottom: 16 }} />
-        <p style={{ color: 'var(--c-ink3)', fontSize: 14 }}>Loading dashboard...</p>
+        <div className="dash-spinner" style={{ margin: '0 auto 14px' }} />
+        <p style={{ color: MUT, fontSize: 14, fontFamily: fontBody }}>Loading dashboard…</p>
       </div>
     </div>
   )
-
   if (!data) return null
 
   const { business, stats, customers, pending, activity } = data
   const minAmt = business.minAmount
+  const totalStamps = customers.reduce((s, c) => s + (c.stamps || 0), 0)
+  const avgStamps = customers.length ? Math.round(totalStamps / customers.length) : 0
+  const statCards = [
+    { label: 'Total Customers', value: stats.totalCustomers.toLocaleString('en-IN') },
+    { label: 'Total Stamps', value: totalStamps.toLocaleString('en-IN') },
+    { label: 'Rewards Redeemed', value: stats.totalRewards.toLocaleString('en-IN') },
+    { label: 'Repeat Visits', value: `${stats.returningRate}%` },
+  ]
+  const heading = NAV.find(n => n.key === view)?.label ?? 'Dashboard'
 
   return (
-    <div style={{ minHeight: '100vh', background: 'var(--c-bg)' }}>
+    <div className="dash-shell" style={{ minHeight: '100vh', background: PAGE, fontFamily: fontBody }}>
+      <DashStyles />
+
       {/* Toast */}
       {toast && (
         <div style={{
-          position: 'fixed', top: 24, right: 24, zIndex: 9999,
-          background: toast.type === 'success' ? '#1a7a4a' : '#c0392b',
-          color: '#fff', padding: '14px 22px', borderRadius: 'var(--radius-lg)',
-          boxShadow: '0 8px 32px rgba(0,0,0,0.22)',
-          fontFamily: 'var(--font-sans)', fontSize: 15, fontWeight: 500,
-          display: 'flex', alignItems: 'center', gap: 10,
-          animation: 'toastIn 0.3s cubic-bezier(0.34,1.56,0.64,1)',
-          maxWidth: 340,
+          position: 'fixed', top: 22, right: 22, zIndex: 9999,
+          background: toast.type === 'success' ? GREEN : DANGER, color: '#fff',
+          padding: '13px 20px', borderRadius: 12, boxShadow: '0 12px 32px rgba(0,0,0,0.20)',
+          fontSize: 14.5, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, maxWidth: 340,
+          animation: 'toastIn .3s cubic-bezier(.34,1.56,.64,1)',
         }}>
-          <span style={{ fontSize: 20 }}>{toast.type === 'success' ? '🎉' : '❌'}</span>
-          {toast.msg}
+          {toast.type === 'success' ? '🎉' : '⚠️'} {toast.msg}
         </div>
       )}
-      {/* Top nav */}
-      <header style={{ background: 'var(--c-surface)', borderBottom: '1px solid var(--c-border)', position: 'sticky', top: 0, zIndex: 100 }}>
-        <div style={{ maxWidth: 1100, margin: '0 auto', padding: '0 24px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', height: 56 }}>
-          <span style={{ fontFamily: 'var(--font-serif)', fontSize: 20, letterSpacing: '-0.02em' }}>Orbitly</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-            <span style={{ fontSize: 14, color: 'var(--c-ink2)' }}>{business.name}</span>
-            {pending.length > 0 && (
-              <span style={{ background: 'var(--c-red)', color: '#fff', borderRadius: 'var(--radius-full)', fontSize: 11, fontWeight: 600, padding: '2px 7px' }}>
-                {pending.length} pending
-              </span>
-            )}
-            <button className="btn btn-ghost btn-sm" onClick={() => { localStorage.removeItem('biz_token'); router.push('/login') }}>
-              Sign out
+
+      {/* Mobile overlay */}
+      {sidebarOpen && <div className="dash-overlay" onClick={() => setSidebarOpen(false)} />}
+
+      {/* Sidebar */}
+      <aside className={`dash-side ${sidebarOpen ? 'open' : ''}`}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '22px 22px 11px' }}>
+          <img
+            src={LOGO_SRC}
+            alt="Orbitly"
+            style={{ height: 50, width: 'auto', display: 'block' }}
+            onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none' }}
+          />
+          <span style={{ fontFamily: fontDisplay, fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', color: DARK }}>
+            Orbitly
+          </span>
+        </div>
+        <nav style={{ padding: '14px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {NAV.map(({ key, label, Icon }) => {
+            const active = view === key
+            return (
+              <button key={key} className="dash-nav" onClick={() => go(key)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 12, padding: '11px 14px', borderRadius: 12, border: 'none', cursor: 'pointer',
+                  background: active ? lavenderTint : 'transparent', color: active ? authority : MUT,
+                  fontFamily: fontBody, fontSize: 15, fontWeight: active ? 600 : 500, textAlign: 'left', width: '100%',
+                }}>
+                <Icon size={19} strokeWidth={2} style={{ color: active ? authority : MUT, flexShrink: 0 }} />
+                <span style={{ flex: 1 }}>{label}</span>
+                {key === 'requests' && pending.length > 0 && (
+                  <span style={{ background: DANGER, color: '#fff', fontSize: 11, fontWeight: 700, borderRadius: 999, minWidth: 20, height: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '0 6px' }}>{pending.length}</span>
+                )}
+              </button>
+            )
+          })}
+        </nav>
+      </aside>
+
+      {/* Main */}
+      <div className="dash-main">
+        {/* Top bar */}
+        <header className="dash-topbar">
+          <button className="dash-burger" aria-label="Menu" onClick={() => setSidebarOpen(true)}>
+            <Menu size={22} style={{ color: DARK }} />
+          </button>
+          <div style={{ flex: 1 }} />
+          <div style={{ position: 'relative' }}>
+            <button onClick={() => setMenuOpen(o => !o)} style={{ display: 'flex', alignItems: 'center', gap: 10, background: 'none', border: 'none', cursor: 'pointer', padding: 6, borderRadius: 12 }}>
+              <Avatar name={business.name} size={36} />
+              <span className="dash-bizname" style={{ fontSize: 15, fontWeight: 600, color: DARK }}>{business.name}</span>
+              <ChevronDown size={18} style={{ color: MUT }} />
             </button>
-          </div>
-        </div>
-      </header>
-
-      <main style={{ maxWidth: 1100, margin: '0 auto', padding: '32px 24px' }}>
-
-        {/* Stats row */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 12, marginBottom: 32 }}>
-          {[
-            { label: 'Scans today', value: stats.todayScans },
-            { label: 'Total customers', value: stats.totalCustomers },
-            { label: 'Rewards given', value: stats.totalRewards },
-            { label: 'Return rate', value: `${stats.returningRate}%` },
-          ].map((s, i) => (
-            <div key={i} className="card" style={{ padding: '18px 20px' }}>
-              <div style={{ fontSize: 28, fontWeight: 300, color: 'var(--c-ink)', marginBottom: 4, letterSpacing: '-0.02em' }}>{s.value}</div>
-              <div style={{ fontSize: 13, color: 'var(--c-ink3)' }}>{s.label}</div>
-            </div>
-          ))}
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 340px', gap: 20, alignItems: 'start' }}>
-
-          {/* Main panel */}
-          <div>
-            {/* Tabs */}
-            <div style={{ display: 'flex', gap: 4, marginBottom: 20, background: 'var(--c-surface)', border: '1px solid var(--c-border)', borderRadius: 'var(--radius-lg)', padding: 4 }}>
-              {(['pending', 'customers', 'settings'] as const).map(t => (
-                <button key={t} onClick={() => setTab(t)}
-                  style={{
-                    flex: 1, padding: '9px 16px', borderRadius: 'var(--radius-md)', border: 'none',
-                    background: tab === t ? 'var(--c-ink)' : 'transparent',
-                    color: tab === t ? 'var(--c-accent-fg)' : 'var(--c-ink2)',
-                    fontFamily: 'var(--font-sans)', fontSize: 14, fontWeight: 500, cursor: 'pointer',
-                    transition: 'all 0.15s', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6
-                  }}>
-                  {t === 'pending' ? 'Pending' : t === 'customers' ? 'Customers' : 'Settings'}
-                  {t === 'pending' && pending.length > 0 && (
-                    <span style={{ background: tab === 'pending' ? 'rgba(247,245,240,0.25)' : 'var(--c-red)', color: '#fff', borderRadius: 'var(--radius-full)', fontSize: 11, padding: '1px 6px' }}>{pending.length}</span>
-                  )}
+            {menuOpen && (
+              <div style={{ position: 'absolute', right: 0, top: 'calc(100% + 8px)', background: SURFACE, border: `1px solid ${LINE}`, borderRadius: 12, boxShadow: '0 16px 40px -12px rgba(16,24,40,0.18)', minWidth: 170, overflow: 'hidden', zIndex: 200 }}>
+                <button onClick={signOut} style={{ display: 'flex', alignItems: 'center', gap: 9, width: '100%', padding: '12px 16px', border: 'none', background: 'none', cursor: 'pointer', fontFamily: fontBody, fontSize: 14, fontWeight: 600, color: DANGER, textAlign: 'left' }}>
+                  <LogOut size={17} /> Sign out
                 </button>
-              ))}
-            </div>
-
-            {/* Pending approvals */}
-            {tab === 'pending' && (
-              <div className="anim-fade-up">
-                {pending.length === 0 ? (
-                  <div className="card card-pad" style={{ textAlign: 'center', padding: '48px 24px' }}>
-                    <div style={{ fontSize: 32, marginBottom: 12 }}>◎</div>
-                    <div style={{ fontWeight: 500, marginBottom: 6 }}>All clear</div>
-                    <div style={{ fontSize: 14, color: 'var(--c-ink3)' }}>No pending stamp requests right now</div>
-                  </div>
-                ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                    {pending.map(req => {
-                      const bill = parseInt(billAmounts[req.id] || '0')
-                      const qualifies = bill >= minAmt
-                      return (
-                        <div key={req.id} className="card" style={{ padding: '18px 20px', borderLeft: '3px solid var(--c-amber)' }}>
-                          <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 16 }}>
-                            <div>
-                              <div style={{ fontWeight: 500, marginBottom: 2 }}>{req.customerName || 'Customer'}</div>
-                              <div style={{ fontSize: 13, color: 'var(--c-ink3)', marginBottom: 12 }}>
-                                {req.customerPhone} · Requested {new Date(req.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
-                              </div>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 0, flex: 1, maxWidth: 200 }}>
-                                  <span style={{ padding: '0 12px', background: 'var(--c-surface2)', border: '1.5px solid var(--c-border2)', borderRight: 'none', borderRadius: 'var(--radius-sm) 0 0 var(--radius-sm)', fontSize: 14, color: 'var(--c-ink2)', height: 42, display: 'flex', alignItems: 'center' }}>₹</span>
-                                  <input type="number" placeholder={`Min ${minAmt}`}
-                                    value={billAmounts[req.id] || ''} min={0}
-                                    onChange={e => setBillAmounts(prev => ({ ...prev, [req.id]: e.target.value }))}
-                                    style={{ borderRadius: '0 var(--radius-sm) var(--radius-sm) 0', borderLeft: 'none', padding: '10px 12px', fontSize: 14 }}
-                                  />
-                                </div>
-                                {bill > 0 && !qualifies && (
-                                  <span style={{ fontSize: 12, color: 'var(--c-red)' }}>Below ₹{minAmt}</span>
-                                )}
-                                {qualifies && (
-                                  <span style={{ fontSize: 12, color: 'var(--c-green)' }}>✓ Qualifies</span>
-                                )}
-                              </div>
-                            </div>
-                            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flexShrink: 0 }}>
-                              <button className="btn btn-green btn-sm" onClick={() => resolve(req.id, 'approved')}
-                                disabled={!qualifies || actionLoading === req.id}>
-                                {actionLoading === req.id ? <span className="spinner" /> : 'Confirm stamp'}
-                              </button>
-                              <button className="btn btn-danger btn-sm" onClick={() => resolve(req.id, 'rejected')}
-                                disabled={actionLoading === req.id}>
-                                Reject
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-
-                {/* Recent activity */}
-                {activity.length > 0 && (
-                  <div style={{ marginTop: 24 }}>
-                    <h3 style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-ink3)', marginBottom: 10, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Recent activity</h3>
-                    <div className="card" style={{ overflow: 'hidden' }}>
-                      {activity.slice(0, 8).map((a, i) => (
-                        <div key={a.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 18px', borderBottom: i < Math.min(activity.length, 8) - 1 ? '1px solid var(--c-border)' : 'none' }}>
-                          <div>
-                            <span style={{ fontSize: 14, fontWeight: 500 }}>{a.customerName || a.customerPhone}</span>
-                            {a.billAmount && <span style={{ fontSize: 13, color: 'var(--c-ink3)', marginLeft: 8 }}>₹{a.billAmount}</span>}
-                          </div>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                            <span className={`badge ${a.status === 'approved' ? 'badge-green' : 'badge-red'}`}>
-                              {a.status}
-                            </span>
-                            <span style={{ fontSize: 12, color: 'var(--c-ink3)' }}>
-                              {new Date(a.resolvedAt || '').toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
-                            </span>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
             )}
+          </div>
+        </header>
 
-            {/* Customers */}
-            {tab === 'customers' && (
-              <div className="anim-fade-up">
-                {customers.length === 0 ? (
-                  <div className="card card-pad" style={{ textAlign: 'center', padding: '48px 24px' }}>
-                    <div style={{ fontSize: 32, marginBottom: 12 }}>◇</div>
-                    <div style={{ fontWeight: 500, marginBottom: 6 }}>No customers yet</div>
-                    <div style={{ fontSize: 14, color: 'var(--c-ink3)' }}>Share your QR code to get your first loyal customer</div>
+        {/* Content */}
+        <div className="dash-content">
+          <h1 style={{ fontFamily: fontDisplay, margin: '0 0 24px', fontSize: 30, fontWeight: 800, letterSpacing: '-0.02em', color: DARK }}>{heading}</h1>
+
+
+          {/* -------------------- DASHBOARD -------------------- */}
+          {view === 'dashboard' && (
+            <>
+              <div className="dash-stats">
+                {statCards.map((s, i) => (
+                  <div key={s.label} className="dash-card" style={{ padding: '22px 24px' }}>
+                    <div style={{ fontSize: 14.5, color: MUT, marginBottom: 8 }}>{s.label}</div>
+                    <div style={{ fontFamily: fontDisplay, fontSize: 30, fontWeight: 800, color: DARK, letterSpacing: '-0.02em' }}>{s.value}</div>
+                    <div style={{ marginTop: 12, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 22, height: 22, borderRadius: 999, background: GREENBG }}>
+                        <ArrowUpRight size={13} strokeWidth={2.6} style={{ color: GREEN }} />
+                      </span>
+                      <span style={{ fontSize: 13.5, fontWeight: 700, color: GREEN }}>{TRENDS[i]}</span>
+                    </div>
                   </div>
+                ))}
+              </div>
+
+              <div className="dash-grid" style={{ marginTop: 22 }}>
+                {/* Stamp Requests */}
+                <div className="dash-card" style={{ padding: '24px 26px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
+                    <h2 style={{ fontFamily: fontDisplay, margin: 0, fontSize: 20, fontWeight: 800, color: DARK }}>Stamp Requests</h2>
+                    <SlidersHorizontal size={20} style={{ color: MUT }} />
+                  </div>
+
+                  {pending.length === 0 ? (
+                    <EmptyState title="All clear" body="No pending stamp requests right now." />
+                  ) : (
+                    <div>
+                      {pending.slice(0, 3).map((req, i) => (
+                        <RequestRow key={req.id} req={req} minAmt={minAmt} divider={i < Math.min(pending.length, 3) - 1}
+                          bill={billAmounts[req.id] || ''} onBill={(v) => setBillAmounts(p => ({ ...p, [req.id]: v }))}
+                          loading={actionLoading === req.id} onApprove={() => resolve(req.id, 'approved')} onReject={() => resolve(req.id, 'rejected')} />
+                      ))}
+                    </div>
+                  )}
+
+                  <button onClick={() => go('requests')} style={{ marginTop: 18, display: 'inline-flex', alignItems: 'center', gap: 7, background: 'none', border: 'none', cursor: 'pointer', fontFamily: fontBody, fontSize: 15, fontWeight: 700, color: authority, padding: 0 }}>
+                    View all requests <ArrowRight size={17} strokeWidth={2.4} />
+                  </button>
+                </div>
+
+                {/* Program Overview */}
+                <div className="dash-card" style={{ padding: '24px 26px' }}>
+                  <h2 style={{ fontFamily: fontDisplay, margin: '0 0 18px', fontSize: 20, fontWeight: 800, color: DARK }}>Program Overview</h2>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginBottom: 20 }}>
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 46, height: 46, borderRadius: 14, background: lavenderTint, flexShrink: 0 }}>
+                      <Coffee size={22} strokeWidth={2} style={{ color: authority }} />
+                    </span>
+                    <div>
+                      <div style={{ fontSize: 16, fontWeight: 700, color: DARK }}>{business.name}</div>
+                      <div style={{ fontSize: 14, color: MUT }}>Buy ₹{business.minAmount} or more</div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 18, marginBottom: 20 }}>
+                    <Ring value={avgStamps} goal={business.stampGoal} />
+                    <div>
+                      <div style={{ fontSize: 18, fontWeight: 800, color: DARK }}>{avgStamps}/{business.stampGoal}</div>
+                      <div style={{ fontSize: 14, color: MUT }}>Avg. stamps collected</div>
+                    </div>
+                  </div>
+
+                  <div style={{ background: lavenderTint, borderRadius: 14, padding: '14px 16px' }}>
+                    <div style={{ fontSize: 12, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: authority, marginBottom: 4 }}>Reward</div>
+                    <div style={{ fontSize: 15, fontWeight: 700, color: DARK }}>{business.rewardText}</div>
+                    <div style={{ fontSize: 13.5, color: MUT, marginTop: 2 }}>on your {business.stampGoal}th stamp</div>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
+
+          {/* -------------------- STAMP REQUESTS (full) -------------------- */}
+          {view === 'requests' && (
+            <>
+              <div className="dash-card" style={{ padding: '24px 26px' }}>
+                {pending.length === 0 ? (
+                  <EmptyState title="All clear" body="No pending stamp requests right now." />
                 ) : (
-                  <div className="card" style={{ overflow: 'hidden' }}>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 80px 80px 120px', gap: 0, padding: '10px 18px', borderBottom: '1px solid var(--c-border)', background: 'var(--c-surface2)' }}>
-                      {['Customer', 'Stamps', 'Visits', 'Redeemed', ''].map((h, i) => (
-                        <span key={i} style={{ fontSize: 12, fontWeight: 500, color: 'var(--c-ink3)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>{h}</span>
+                  pending.map((req, i) => (
+                    <RequestRow key={req.id} req={req} minAmt={minAmt} divider={i < pending.length - 1}
+                      bill={billAmounts[req.id] || ''} onBill={(v) => setBillAmounts(p => ({ ...p, [req.id]: v }))}
+                      loading={actionLoading === req.id} onApprove={() => resolve(req.id, 'approved')} onReject={() => resolve(req.id, 'rejected')} />
+                  ))
+                )}
+              </div>
+
+              {activity.length > 0 && (
+                <div style={{ marginTop: 22 }}>
+                  <h3 style={{ fontSize: 13, fontWeight: 700, color: MUT, margin: '0 0 10px', textTransform: 'uppercase', letterSpacing: '0.06em' }}>Recent activity</h3>
+                  <div className="dash-card" style={{ overflow: 'hidden' }}>
+                    {activity.slice(0, 8).map((a, i) => (
+                      <div key={a.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '13px 20px', borderBottom: i < Math.min(activity.length, 8) - 1 ? `1px solid ${LINE}` : 'none' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                          <Avatar name={a.customerName} fallback={a.customerPhone} size={34} />
+                          <div>
+                            <span style={{ fontSize: 14.5, fontWeight: 600, color: DARK }}>{a.customerName || a.customerPhone}</span>
+                            {a.billAmount ? <span style={{ fontSize: 13, color: MUT, marginLeft: 8 }}>₹{a.billAmount}</span> : null}
+                          </div>
+                        </div>
+                        <span style={{ fontSize: 12.5, fontWeight: 700, padding: '3px 10px', borderRadius: 999, color: a.status === 'approved' ? GREEN : DANGER, background: a.status === 'approved' ? GREENBG : 'rgba(229,72,77,0.12)' }}>{a.status}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
+          {/* -------------------- CUSTOMERS -------------------- */}
+          {view === 'customers' && (
+            <div className="dash-card" style={{ overflow: 'hidden' }}>
+              {customers.length === 0 ? (
+                <EmptyState title="No customers yet" body="Share your QR code to get your first loyal customer." />
+              ) : (
+                <div style={{ overflowX: 'auto' }}>
+                  <div style={{ minWidth: 560 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 110px 80px 90px 120px', padding: '12px 20px', borderBottom: `1px solid ${LINE}`, background: '#FBFAFE' }}>
+                      {['Customer', 'Stamps', 'Visits', 'Redeemed', ''].map(h => (
+                        <span key={h} style={{ fontSize: 12, fontWeight: 700, color: MUT, textTransform: 'uppercase', letterSpacing: '0.05em' }}>{h}</span>
                       ))}
                     </div>
                     {customers.map((c, i) => {
                       const hasReward = c.stamps >= business.stampGoal
                       return (
-                        <div key={c.id} style={{ display: 'grid', gridTemplateColumns: '1fr 80px 80px 80px 120px', alignItems: 'center', padding: '13px 18px', borderBottom: i < customers.length - 1 ? '1px solid var(--c-border)' : 'none' }}>
-                          <div>
-                            <div style={{ fontWeight: 500, fontSize: 14 }}>{c.name || 'Customer'}</div>
-                            <div style={{ fontSize: 12, color: 'var(--c-ink3)' }}>{c.phone}</div>
+                        <div key={c.id} style={{ display: 'grid', gridTemplateColumns: '1fr 110px 80px 90px 120px', alignItems: 'center', padding: '13px 20px', borderBottom: i < customers.length - 1 ? `1px solid ${LINE}` : 'none' }}>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                            <Avatar name={c.name} fallback={c.phone} size={36} />
+                            <div>
+                              <div style={{ fontWeight: 600, fontSize: 14.5, color: DARK }}>{c.name || 'Customer'}</div>
+                              <div style={{ fontSize: 12.5, color: MUT }}>{c.phone}</div>
+                            </div>
                           </div>
                           <div>
                             <div style={{ display: 'flex', gap: 3 }}>
                               {Array.from({ length: business.stampGoal }, (_, j) => (
-                                <div key={j} style={{ width: 8, height: 8, borderRadius: '50%', background: j < c.stamps ? 'var(--c-green)' : 'var(--c-border2)' }} />
+                                <span key={j} style={{ width: 8, height: 8, borderRadius: '50%', background: j < c.stamps ? authority : LINE }} />
                               ))}
                             </div>
-                            <div style={{ fontSize: 12, color: 'var(--c-ink3)', marginTop: 3 }}>{c.stamps}/{business.stampGoal}</div>
+                            <div style={{ fontSize: 12, color: MUT, marginTop: 4 }}>{c.stamps}/{business.stampGoal}</div>
                           </div>
-                          <div style={{ fontSize: 14, color: 'var(--c-ink2)' }}>{c.totalVisits}</div>
-                          <div style={{ fontSize: 14, color: 'var(--c-ink2)' }}>{c.redeemed}</div>
+                          <div style={{ fontSize: 14, color: DARK }}>{c.totalVisits}</div>
+                          <div style={{ fontSize: 14, color: DARK }}>{c.redeemed}</div>
                           <div>
                             {hasReward ? (
-                              <button className="btn btn-green btn-sm" onClick={() => redeem(c.id)} disabled={actionLoading === c.id}>
-                                {actionLoading === c.id ? <span className="spinner" /> : 'Redeem →'}
+                              <button className="dash-approve" onClick={() => redeem(c.id)} disabled={actionLoading === c.id}>
+                                {actionLoading === c.id ? '…' : 'Redeem →'}
                               </button>
                             ) : (
-                              <span style={{ fontSize: 12, color: 'var(--c-ink3)' }}>
-                                {c.lastVisit ? new Date(c.lastVisit).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'No visits'}
-                              </span>
+                              <span style={{ fontSize: 12.5, color: MUT }}>{c.lastVisit ? new Date(c.lastVisit).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'No visits'}</span>
                             )}
                           </div>
                         </div>
                       )
                     })}
                   </div>
-                )}
-              </div>
-            )}
+                </div>
+              )}
+            </div>
+          )}
 
-            {/* Settings */}
-            {tab === 'settings' && (
-              <div className="anim-fade-up card card-pad">
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-                  <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-ink2)', display: 'block', marginBottom: 6 }}>Business name</label>
-                    <input type="text" value={settingsForm.name} onChange={e => setSettingsForm(p => ({ ...p, name: e.target.value }))} />
-                  </div>
-                  <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-ink2)', display: 'block', marginBottom: 6 }}>Address</label>
-                    <input type="text" placeholder="e.g. Shop 4, Kondapur Main Road" value={settingsForm.address} onChange={e => setSettingsForm(p => ({ ...p, address: e.target.value }))} />
-                  </div>
+          {/* -------------------- BUSINESS PROFILE / SETTINGS -------------------- */}
+          {(view === 'settings' || view === 'profile') && (
+            <div className="dash-settings">
+              <div className="dash-card" style={{ padding: '26px 28px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                  <Field label="Business name"><input className="dash-input" value={settingsForm.name} onChange={e => setSettingsForm(p => ({ ...p, name: e.target.value }))} /></Field>
+                  <Field label="Address"><input className="dash-input" placeholder="e.g. Shop 4, Kondapur Main Road" value={settingsForm.address} onChange={e => setSettingsForm(p => ({ ...p, address: e.target.value }))} /></Field>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-                    <div>
-                      <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-ink2)', display: 'block', marginBottom: 6 }}>Stamps needed</label>
-                      <select value={settingsForm.stampGoal} onChange={e => setSettingsForm(p => ({ ...p, stampGoal: parseInt(e.target.value) }))}>
+                    <Field label="Stamps needed">
+                      <select className="dash-input" value={settingsForm.stampGoal} onChange={e => setSettingsForm(p => ({ ...p, stampGoal: parseInt(e.target.value) }))}>
                         {[3, 5, 7, 10].map(n => <option key={n} value={n}>{n} visits</option>)}
                       </select>
-                    </div>
-                    <div>
-                      <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-ink2)', display: 'block', marginBottom: 6 }}>Minimum bill (₹)</label>
-                      <select value={settingsForm.minAmount} onChange={e => setSettingsForm(p => ({ ...p, minAmount: parseInt(e.target.value) }))}>
+                    </Field>
+                    <Field label="Minimum bill (₹)">
+                      <select className="dash-input" value={settingsForm.minAmount} onChange={e => setSettingsForm(p => ({ ...p, minAmount: parseInt(e.target.value) }))}>
                         {[100, 150, 200, 300, 500].map(n => <option key={n} value={n}>₹{n}</option>)}
                       </select>
-                    </div>
+                    </Field>
                   </div>
-                  <div>
-                    <label style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-ink2)', display: 'block', marginBottom: 6 }}>Reward text</label>
-                    <input type="text" placeholder="e.g. ₹200 off your next bill" value={settingsForm.rewardText} onChange={e => setSettingsForm(p => ({ ...p, rewardText: e.target.value }))} />
-                  </div>
-                  <button className="btn btn-primary" style={{ alignSelf: 'flex-start', minWidth: 140 }} onClick={saveSettings}>
+                  <Field label="Reward text"><input className="dash-input" placeholder="e.g. ₹200 off your next bill" value={settingsForm.rewardText} onChange={e => setSettingsForm(p => ({ ...p, rewardText: e.target.value }))} /></Field>
+                  <button className="dash-grad" style={{ alignSelf: 'flex-start', minWidth: 150 }} onClick={saveSettings}>
                     {settingsSaved ? '✓ Saved' : 'Save changes'}
                   </button>
                 </div>
               </div>
-            )}
-          </div>
 
-          {/* Right sidebar: QR + info */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-            <div className="card card-pad" style={{ textAlign: 'center' }}>
-              <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-ink3)', marginBottom: 14, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Your QR code</div>
-              {qrUrl && (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(qrUrl)}&bgcolor=FFFFFF&color=1A1916&margin=2`}
-                  alt="QR Code" width={180} height={180}
-                  style={{ borderRadius: 'var(--radius-md)', display: 'block', margin: '0 auto 14px' }} />
-              )}
-              <div style={{ fontSize: 14, fontWeight: 500, marginBottom: 4 }}>{business.name}</div>
-              <div style={{ fontSize: 12, color: 'var(--c-ink3)', marginBottom: 14, wordBreak: 'break-all' }}>{qrUrl}</div>
-              <a href={`https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${encodeURIComponent(qrUrl)}&bgcolor=FFFFFF&color=1A1916&margin=4`}
-                download="orbitly-qr.png" className="btn btn-secondary btn-full btn-sm">
-                Download to print
-              </a>
-            </div>
-
-            <div className="card card-pad">
-              <div style={{ fontSize: 13, fontWeight: 500, color: 'var(--c-ink3)', marginBottom: 12, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Current offer</div>
-              <div style={{ fontSize: 14, lineHeight: 1.6 }}>
-                Visit <strong>{business.stampGoal}×</strong> spending ≥<strong>₹{business.minAmount}</strong> to earn:
-              </div>
-              <div style={{ marginTop: 10, padding: '10px 14px', background: 'var(--c-green-bg)', borderRadius: 'var(--radius-md)', fontSize: 14, fontWeight: 500, color: 'var(--c-green)' }}>
-                {business.rewardText}
+              {/* QR card */}
+              <div className="dash-card" style={{ padding: '24px', textAlign: 'center', height: 'fit-content' }}>
+                <div style={{ fontSize: 12, fontWeight: 700, color: MUT, textTransform: 'uppercase', letterSpacing: '0.06em', marginBottom: 14 }}>Your QR code</div>
+                {qrUrl && (
+                  // eslint-disable-next-line @next/next/no-img-element
+                  <img src={`https://api.qrserver.com/v1/create-qr-code/?size=180x180&data=${encodeURIComponent(qrUrl)}&bgcolor=FFFFFF&color=2E1065&margin=2`} alt="QR Code" width={180} height={180} style={{ borderRadius: 12, display: 'block', margin: '0 auto 14px' }} />
+                )}
+                <div style={{ fontSize: 14, fontWeight: 600, color: DARK, marginBottom: 4 }}>{business.name}</div>
+                <div style={{ fontSize: 12, color: MUT, marginBottom: 14, wordBreak: 'break-all' }}>{qrUrl}</div>
+                <a href={`https://api.qrserver.com/v1/create-qr-code/?size=400x400&data=${encodeURIComponent(qrUrl)}&bgcolor=FFFFFF&color=2E1065&margin=4`} download="orbitly-qr.png" className="dash-outline">Download to print</a>
               </div>
             </div>
-          </div>
+          )}
+
+          {/* -------------------- PLACEHOLDERS -------------------- */}
+          {(view === 'loyalty' || view === 'rewards' || view === 'analytics') && (
+            <div className="dash-card" style={{ padding: '64px 24px', textAlign: 'center' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 56, height: 56, margin: '0 auto 14px', borderRadius: 16, background: lavenderTint }}>
+                {view === 'loyalty' ? <Star size={26} style={{ color: authority }} /> : view === 'rewards' ? <Gift size={26} style={{ color: authority }} /> : <BarChart3 size={26} style={{ color: authority }} />}
+              </div>
+              <div style={{ fontFamily: fontDisplay, fontSize: 19, fontWeight: 800, color: DARK }}>{heading}</div>
+              <div style={{ fontSize: 14.5, color: MUT, marginTop: 6 }}>This section is coming soon.</div>
+            </div>
+          )}
         </div>
-      </main>
+      </div>
     </div>
+  )
+}
+
+/* ------------------------------- Sub-pieces -------------------------------- */
+
+function RequestRow({ req, minAmt, divider, bill, onBill, loading, onApprove, onReject }: {
+  req: StampRequest; minAmt: number; divider: boolean; bill: string; onBill: (v: string) => void; loading: boolean; onApprove: () => void; onReject: () => void
+}) {
+  const amt = parseInt(bill || '0')
+  const qualifies = amt >= minAmt
+  return (
+    <div className="dash-req" style={{ borderBottom: divider ? `1px solid ${LINE}` : 'none' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+        <Avatar name={req.customerName} fallback={req.customerPhone} size={42} />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: DARK }}>{req.customerName || 'Customer'}</div>
+          <div style={{ fontSize: 13, color: MUT }}>Requested {timeAgo(req.createdAt)}</div>
+        </div>
+      </div>
+
+      <div className="dash-req-bill">
+        <span style={{ fontSize: 14, color: MUT }}>Bill Amount: ₹</span>
+        <input className="dash-bill-input" type="number" inputMode="numeric" min={0} placeholder={`${minAmt}`} value={bill} onChange={e => onBill(e.target.value)} />
+        {amt > 0 && (qualifies
+          ? <span style={{ fontSize: 12, fontWeight: 600, color: GREEN }}>✓</span>
+          : <span style={{ fontSize: 12, fontWeight: 600, color: DANGER }}>&lt; ₹{minAmt}</span>)}
+      </div>
+
+      <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+        <button className="dash-approve" onClick={onApprove} disabled={!qualifies || loading}>{loading ? '…' : 'Approve'}</button>
+        <button className="dash-reject" onClick={onReject} disabled={loading}>Reject</button>
+      </div>
+    </div>
+  )
+}
+
+function Avatar({ name, fallback, size = 40 }: { name?: string; fallback?: string; size?: number }) {
+  return (
+    <span style={{ width: size, height: size, borderRadius: '50%', background: avatarColor(name || fallback), color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: Math.round(size * 0.42), flexShrink: 0, fontFamily: fontDisplay }}>
+      {initialOf(name, fallback)}
+    </span>
+  )
+}
+
+function Ring({ value, goal, size = 116, stroke = 11 }: { value: number; goal: number; size?: number; stroke?: number }) {
+  const pct = goal ? Math.min(value / goal, 1) : 0
+  const r = (size - stroke) / 2
+  const c = 2 * Math.PI * r
+  return (
+    <svg width={size} height={size} style={{ flexShrink: 0 }}>
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={LINE} strokeWidth={stroke} />
+      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="url(#orbRing)" strokeWidth={stroke} strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - pct)} transform={`rotate(-90 ${size / 2} ${size / 2})`} />
+      <defs>
+        <linearGradient id="orbRing" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stopColor={authority} />
+          <stop offset="100%" stopColor={vivid} />
+        </linearGradient>
+      </defs>
+      <text x="50%" y="50%" dominantBaseline="central" textAnchor="middle" fontSize={size * 0.2} fontWeight="800" fill={DARK} fontFamily={fontDisplay}>{value}/{goal}</text>
+    </svg>
+  )
+}
+
+function EmptyState({ title, body }: { title: string; body: string }) {
+  return (
+    <div style={{ textAlign: 'center', padding: '40px 20px' }}>
+      <div style={{ fontFamily: fontDisplay, fontSize: 17, fontWeight: 700, color: DARK }}>{title}</div>
+      <div style={{ fontSize: 14, color: MUT, marginTop: 6 }}>{body}</div>
+    </div>
+  )
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: DARK, marginBottom: 7 }}>{label}</label>
+      {children}
+    </div>
+  )
+}
+
+function OrbitMark() {
+  return (
+    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', height: 36, width: 36, borderRadius: 11, background: `linear-gradient(135deg, #4C1D95, ${vivid})` }}>
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+        <circle cx="12" cy="12" r="4" fill="#DDD6FE" />
+        <ellipse cx="12" cy="12" rx="10" ry="5" stroke="#DDD6FE" strokeWidth="2" transform="rotate(-30 12 12)" />
+      </svg>
+    </span>
+  )
+}
+
+function DashStyles() {
+  return (
+    <>
+    <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      />
+    <style>{`
+      @keyframes toastIn { from { opacity:0; transform:translateY(-10px); } to { opacity:1; transform:translateY(0); } }
+      @keyframes dashSpin { to { transform:rotate(360deg); } }
+      .dash-spinner { width:34px; height:34px; border-radius:50%; border:3px solid ${LINE}; border-top-color:${authority}; animation:dashSpin .7s linear infinite; }
+
+      .dash-shell { display:flex; }
+      .dash-overlay { position:fixed; inset:0; background:rgba(15,6,24,0.4); z-index:90; }
+      .dash-side {
+        width:260px; flex-shrink:0; background:${SURFACE}; border-right:1px solid ${LINE};
+        position:sticky; top:0; height:100vh; overflow-y:auto;
+      }
+      .dash-main { flex:1; min-width:0; }
+      .dash-topbar { display:flex; align-items:center; gap:12px; height:72px; padding:0 28px; background:${SURFACE}; border-bottom:1px solid ${LINE}; position:sticky; top:0; z-index:80; }
+      .dash-content { padding:30px 28px 60px; max-width:1180px; }
+      .dash-burger { display:none; background:none; border:none; cursor:pointer; padding:4px; }
+
+      .dash-nav:hover { background:${lavenderTint}; }
+      .dash-card { background:${SURFACE}; border:1px solid ${LINE}; border-radius:18px; box-shadow:0 1px 2px rgba(16,24,40,0.04); }
+
+      .dash-stats { display:grid; grid-template-columns:repeat(4, 1fr); gap:18px; }
+      .dash-grid { display:grid; grid-template-columns:1fr; gap:22px; }
+      .dash-settings { display:grid; grid-template-columns:1fr; gap:22px; }
+
+      .dash-req { display:flex; align-items:center; gap:16px; padding:16px 2px; flex-wrap:wrap; }
+      .dash-req-bill { display:flex; align-items:center; gap:6px; margin-left:auto; }
+      .dash-bill-input { width:74px; padding:7px 10px; border:1px solid ${LINE}; border-radius:9px; font-size:14px; font-family:${fontBody}; color:${DARK}; outline:none; }
+      .dash-bill-input:focus { border-color:${authority}; box-shadow:0 0 0 3px rgba(124,58,237,0.15); }
+
+      .dash-approve { padding:8px 18px; border-radius:9px; border:none; cursor:pointer; font-family:${fontBody}; font-size:14px; font-weight:600; color:#fff; background:${authority}; transition:background-color .15s ease, opacity .15s ease; }
+      .dash-approve:hover:not(:disabled) { background:${vivid}; }
+      .dash-approve:disabled { opacity:.45; cursor:not-allowed; }
+      .dash-reject { padding:8px 18px; border-radius:9px; cursor:pointer; font-family:${fontBody}; font-size:14px; font-weight:600; color:${authority}; background:#fff; border:1px solid ${authority}; transition:background-color .15s ease; }
+      .dash-reject:hover:not(:disabled) { background:${lavenderTint}; }
+      .dash-reject:disabled { opacity:.5; cursor:not-allowed; }
+
+      .dash-input { 
+        width:100%; padding:11px 14px; border:1px solid ${LINE}; border-radius:11px; 
+        font-size:15px; font-family:${fontBody};   /* ← already there, good */
+        color:${DARK}; background:#fff; outline:none; 
+      }
+      .dash-input:focus { border-color:${authority}; box-shadow:0 0 0 3px rgba(124,58,237,0.15); }
+      .dash-grad { 
+        padding:12px 22px; border-radius:12px; border:none; cursor:pointer; 
+        font-family:${fontDisplay};   /* ← must be fontDisplay (Sora), not fontBody */
+        font-size:15px; font-weight:700; color:#fff; 
+        background:linear-gradient(120deg, ${authority}, ${vivid}); 
+        box-shadow:0 12px 28px -12px rgba(124,58,237,0.55); 
+      }
+      .dash-outline { display:inline-block; width:100%; padding:11px; border-radius:11px; border:1px solid ${authority}; color:${authority}; background:#fff; text-decoration:none; font-size:14px; font-weight:600; box-sizing:border-box; }
+      .dash-outline:hover { background:${lavenderTint}; }
+
+      @media (min-width:1000px) {
+        .dash-grid { grid-template-columns:1fr 400px; }
+        .dash-settings { grid-template-columns:1fr 300px; align-items:start; }
+      }
+      @media (max-width:720px) {
+        .dash-stats { grid-template-columns:repeat(2, 1fr); }
+      }
+      @media (max-width:960px) {
+        .dash-side { position:fixed; top:0; left:0; z-index:100; transform:translateX(-100%); transition:transform .25s ease; }
+        .dash-side.open { transform:translateX(0); box-shadow:0 0 60px rgba(0,0,0,0.2); }
+        .dash-burger { display:inline-flex; }
+        .dash-bizname { display:none; }
+      }
+    `}</style>
+    </>
   )
 }

@@ -1,3 +1,4 @@
+// app/api/auth/send-otp/route.ts  (customer scan flow — WhatsApp)
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
 import { sendWhatsAppOTP } from '@/lib/auth'
@@ -15,7 +16,11 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Enter a valid 10-digit mobile number' }, { status: 400 })
     }
 
-    // For customer role, business must exist
+    // Business accounts now use email + password (see /api/login, /api/register).
+    if (role === 'business') {
+      return NextResponse.json({ error: 'Business accounts use email & password.' }, { status: 400 })
+    }
+
     let businessName: string | undefined
     if (role === 'customer' && businessId) {
       const biz = db.findBusinessById(businessId)
@@ -31,7 +36,7 @@ export async function POST(req: NextRequest) {
       message: sent
         ? `OTP sent to WhatsApp +91${cleaned}`
         : `OTP: ${session.otp} (dev mode — WhatsApp not configured)`,
-      devOtp: process.env.NODE_ENV === 'development' ? session.otp : undefined
+      devOtp: process.env.NODE_ENV === 'development' ? session.otp : undefined,
     })
   } catch (e) {
     console.error(e)

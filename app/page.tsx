@@ -50,7 +50,7 @@ const navLinks: ReadonlyArray<{ label: string; href: string }> = [
 
 const steps: ReadonlyArray<{ Icon: LucideIcon; title: string; body: string }> = [
   { Icon: QrCode, title: '1. Scan', body: 'Customer scans the business QR code.' },
-  { Icon: ShoppingBag, title: '2. Purchase', body: 'They make a purchase of the set amount.' },
+  { Icon: ShoppingBag, title: '2. Purchase', body: 'They make a purchase of the X amount.' },
   { Icon: UserRound, title: '3. Get Stamp', body: 'Business owner approves and awards a stamp.' },
   { Icon: Gift, title: '4. Redeem', body: 'Collect Y stamps and redeem Z reward.' },
 ]
@@ -320,7 +320,7 @@ function BuiltForBusinesses({
   }
 
   return (
-    <section id="for-businesses" style={{ position: 'relative', zIndex: 10, padding: '90px 24px 100px', background: colors.lavenderWhite }}>
+    <section id="for-businesses" style={{ position: 'relative', zIndex: 10, padding: '70px 20px 100px', background: colors.lavenderWhite }}>
       <div className="orb-biz" style={{ ...wrap }}>
         {/* Left — copy + features */}
         <div className="orb-biz-text">
@@ -373,7 +373,7 @@ function BuiltForBusinesses({
 /* ------------------------------ Final CTA band ----------------------------- */
 
 function FinalCta({ wrap }: { wrap: CSSProperties }) {
-  const socials: ReadonlyArray<{ Icon: (props: { size?: number }) => JSX.Element; label: string; href: string }> = [
+  const socials: ReadonlyArray<{ Icon: (props: { size?: number }) => React.ReactElement; label: string; href: string }> = [
     { Icon: FacebookIcon, label: 'Facebook', href: '#' },
     { Icon: InstagramIcon, label: 'Instagram', href: '#' },
     { Icon: LinkedinIcon, label: 'LinkedIn', href: '#' },

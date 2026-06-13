@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type CSSProperties, type ChangeEvent } from 'react'
 import Link from 'next/link'
+import { useRouter } from 'next/navigation'
 import { ArrowRight, Mail, Lock, Eye, EyeOff, Check, type LucideIcon } from 'lucide-react'
 
 /**
@@ -33,7 +34,7 @@ const iconTint = 'rgba(124,58,237,0.10)'
 const fontDisplay = "'Sora', system-ui, sans-serif"
 const fontBody = "'Plus Jakarta Sans', system-ui, sans-serif"
 
-const routes = { home: '/', register: '/register', forgot: '/forgot-password' } as const
+const routes = { home: '/', register: '/register', forgot: '/forgot-password', dashboard: '/dashboard' } as const
 
 const LOGO_SRC = '/Logooo.png'
 const FONTS_HREF =
@@ -57,17 +58,44 @@ function useBrandFonts(): void {
 
 export default function Login() {
   useBrandFonts()
+  const router = useRouter()
   const [logoError, setLogoError] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [remember, setRemember] = useState(true)
+  const [loading, setLoading] = useState(false)
+  const [formError, setFormError] = useState('')
 
   const wrap: CSSProperties = { maxWidth: 1180, margin: '0 auto', width: '100%' }
 
-  function handleSubmit(e: React.FormEvent) {
+  async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    // TODO: wire up to your auth API — payload: { email, password, remember }
+    setFormError('')
+    if (!email.trim() || !password) {
+      setFormError('Please enter your email and password.')
+      return
+    }
+    setLoading(true)
+    try {
+      // Adjust the endpoint/response shape to match your backend if different.
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), password }),
+      })
+      if (!res.ok) {
+        setFormError('Invalid email or password.')
+        return
+      }
+      const data = await res.json()
+      if (data?.token) localStorage.setItem('biz_token', data.token)
+      router.push(routes.dashboard)
+    } catch {
+      setFormError('Something went wrong. Please try again.')
+    } finally {
+      setLoading(false)
+    }
   }
 
   return (
@@ -175,8 +203,14 @@ export default function Login() {
               <Link href={routes.forgot} className="orb-link" style={{ fontSize: 14 }}>Forgot password?</Link>
             </div>
 
-            <button type="submit" className="orb-grad-btn" style={gradBtn}>
-              Sign In <ArrowRight size={18} strokeWidth={2.4} />
+            {formError && (
+              <div style={{ marginTop: 16, padding: '11px 14px', borderRadius: 11, background: 'rgba(229,72,77,0.10)', border: '1px solid rgba(229,72,77,0.30)', color: '#E5484D', fontSize: 13.5, fontWeight: 500 }}>
+                {formError}
+              </div>
+            )}
+
+            <button type="submit" className="orb-grad-btn" style={{ ...gradBtn, opacity: loading ? 0.7 : 1, cursor: loading ? 'not-allowed' : 'pointer' }} disabled={loading}>
+              {loading ? 'Signing in…' : <>Sign In <ArrowRight size={18} strokeWidth={2.4} /></>}
             </button>
 
             <p style={{ margin: '20px 0 0', textAlign: 'center', fontSize: 14, color: bodyMuted }}>

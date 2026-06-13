@@ -1,7 +1,7 @@
+// app/api/stamps/route.ts
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { verifyToken } from '@/lib/auth'
-import { sendWhatsAppMessage } from '@/lib/auth'
+import { verifyToken, sendWhatsAppMessage } from '@/lib/auth'
 
 export async function POST(req: NextRequest) {
   // Customer requests a stamp
@@ -16,7 +16,6 @@ export async function POST(req: NextRequest) {
   const business = db.findBusinessById(businessId)
   if (!customer || !business) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
-  // Check if already at max stamps (reward pending)
   if (customer.stamps >= business.stampGoal) {
     return NextResponse.json({ error: 'Reward already unlocked — redeem it first!' }, { status: 400 })
   }
@@ -26,7 +25,7 @@ export async function POST(req: NextRequest) {
     customerId,
     customerPhone: phone,
     customerName: customer.name,
-    status: 'pending'
+    status: 'pending',
   })
 
   return NextResponse.json({ request })
@@ -40,7 +39,6 @@ export async function PATCH(req: NextRequest) {
   if (!token || token.role !== 'business') return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { requestId, action, billAmount } = await req.json()
-
   if (!requestId || !action) return NextResponse.json({ error: 'requestId and action required' }, { status: 400 })
 
   const resolved = db.resolveStampRequest(requestId, action, billAmount)
@@ -52,13 +50,8 @@ export async function PATCH(req: NextRequest) {
     if (business && customer) {
       const newStamps = customer.stamps + 1
       const newVisits = customer.totalVisits + 1
-      db.updateCustomer(customer.id, {
-        stamps: newStamps,
-        totalVisits: newVisits,
-        lastVisit: new Date().toISOString()
-      })
+      db.updateCustomer(customer.id, { stamps: newStamps, totalVisits: newVisits, lastVisit: new Date().toISOString() })
 
-      // Send WhatsApp notification
       const remaining = business.stampGoal - newStamps
       if (newStamps >= business.stampGoal) {
         await sendWhatsAppMessage(customer.phone,

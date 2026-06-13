@@ -1,7 +1,7 @@
+// app/api/stamps/redeem/route.ts
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { verifyToken } from '@/lib/auth'
-import { sendWhatsAppMessage } from '@/lib/auth'
+import { verifyToken, sendWhatsAppMessage } from '@/lib/auth'
 
 export async function POST(req: NextRequest) {
   const auth = req.headers.get('authorization')
@@ -24,7 +24,7 @@ export async function POST(req: NextRequest) {
     stamps: 0,
     redeemed: customer.redeemed + 1,
     totalSaved: (customer.totalSaved || 0) + Number(savedAmount || 0),
-    lastVisit: new Date().toISOString()
+    lastVisit: new Date().toISOString(),
   })
 
   await sendWhatsAppMessage(customer.phone,
