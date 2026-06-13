@@ -7,7 +7,12 @@ const DB_PATH = path.join(process.cwd(), 'data.json')
 export interface Business {
   id: string
   name: string
-  phone: string
+  ownerName: string          // NEW
+  email: string              // NEW — login + OTP target
+  phone: string              // also usable to log in
+  passwordHash: string       // NEW — scrypt "salt:hash"
+  businessType?: string      // NEW — Cafe / Restaurant / ... / custom "Other"
+  emailVerified: boolean     // NEW — true once email OTP passes
   address?: string
   city?: string
   stampGoal: number
@@ -41,12 +46,25 @@ export interface StampRequest {
   resolvedAt?: string
 }
 
+/** Signup data held in an OTP session until the email code is verified. */
+export interface PendingBusiness {
+  name: string
+  ownerName: string
+  email: string
+  phone: string
+  passwordHash: string
+  businessType?: string
+}
+
 export interface OtpSession {
   id: string
-  phone: string
+  channel: 'email' | 'whatsapp'
+  phone?: string                 // whatsapp / customer flow
+  email?: string                 // email / business registration
   otp: string
   role: 'business' | 'customer'
   businessId?: string
+  pending?: PendingBusiness       // registration payload (email channel)
   verified: boolean
   expiresAt: string
   createdAt: string
@@ -72,18 +90,29 @@ function writeDB(data: DB) {
   fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2))
 }
 
-// ── Business ──────────────────────────────────────────────
+const normEmail = (e: string) => e.trim().toLowerCase()
+
 export const db = {
-  // Businesses
+  // ── Businesses ─────────────────────────────────────────
   createBusiness(data: Omit<Business, 'id' | 'createdAt'>): Business {
     const d = readDB()
-    const b: Business = { ...data, id: uuidv4(), createdAt: new Date().toISOString() }
+    const b: Business = { ...data, email: normEmail(data.email), id: uuidv4(), createdAt: new Date().toISOString() }
     d.businesses.push(b)
     writeDB(d)
     return b
   },
   findBusinessByPhone(phone: string): Business | undefined {
     return readDB().businesses.find(b => b.phone === phone)
+  },
+  findBusinessByEmail(email: string): Business | undefined {            // NEW
+    const e = normEmail(email)
+    return readDB().businesses.find(b => b.email === e)
+  },
+  /** Login lookup: accepts an email OR a phone number. */
+  findBusinessByEmailOrPhone(identifier: string): Business | undefined { // NEW
+    const id = identifier.trim()
+    if (id.includes('@')) return this.findBusinessByEmail(id)
+    return this.findBusinessByPhone(id)
   },
   findBusinessById(id: string): Business | undefined {
     return readDB().businesses.find(b => b.id === id)
@@ -97,7 +126,7 @@ export const db = {
     return d.businesses[idx]
   },
 
-  // Customers
+  // ── Customers ──────────────────────────────────────────
   findOrCreateCustomer(phone: string, businessId: string, name?: string): Customer {
     const d = readDB()
     let c = d.customers.find(c => c.phone === phone && c.businessId === businessId)
@@ -127,10 +156,9 @@ export const db = {
     return d.customers[idx]
   },
 
-  // Stamp Requests
+  // ── Stamp Requests ─────────────────────────────────────
   createStampRequest(data: Omit<StampRequest, 'id' | 'createdAt'>): StampRequest {
     const d = readDB()
-    // Cancel any existing pending for this customer
     d.stampRequests = d.stampRequests.map(r =>
       r.customerId === data.customerId && r.status === 'pending'
         ? { ...r, status: 'rejected' as const, resolvedAt: new Date().toISOString() }
@@ -162,16 +190,12 @@ export const db = {
   findPendingRequest(customerId: string): StampRequest | undefined {
     return readDB().stampRequests.find(r => r.customerId === customerId && r.status === 'pending')
   },
-
-  // Customer history for a specific business
   getCustomerHistory(customerId: string, limit = 30): StampRequest[] {
     return readDB().stampRequests
       .filter(r => r.customerId === customerId && r.status !== 'pending')
       .sort((a, b) => new Date(b.resolvedAt || b.createdAt).getTime() - new Date(a.resolvedAt || a.createdAt).getTime())
       .slice(0, limit)
   },
-
-  // All businesses a phone number has visited
   getCustomerAllBusinesses(phone: string): Array<Customer & { business: Business | undefined }> {
     const d = readDB()
     return d.customers
@@ -179,25 +203,20 @@ export const db = {
       .map(c => ({ ...c, business: d.businesses.find(b => b.id === c.businessId) }))
       .sort((a, b) => new Date(b.lastVisit || b.createdAt).getTime() - new Date(a.lastVisit || a.createdAt).getTime())
   },
-
-  // Total rupees saved by a customer at a specific business
   getTotalSaved(customerId: string): number {
     const d = readDB()
     const customer = d.customers.find(c => c.id === customerId)
-    if (!customer) return 0
-    return customer.totalSaved || 0
+    return customer?.totalSaved || 0
   },
 
-  // OTP
+  // ── OTP: WhatsApp / customer (unchanged behaviour) ─────
   createOtp(phone: string, role: 'business' | 'customer', businessId?: string): OtpSession {
     const d = readDB()
-    d.otpSessions = d.otpSessions.filter(o => !(o.phone === phone && o.role === role))
+    d.otpSessions = d.otpSessions.filter(o => !(o.channel === 'whatsapp' && o.phone === phone && o.role === role))
     const otp = Math.floor(100000 + Math.random() * 900000).toString()
     const session: OtpSession = {
-      id: uuidv4(), phone, otp, role, businessId,
-      verified: false,
-      expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
-      createdAt: new Date().toISOString()
+      id: uuidv4(), channel: 'whatsapp', phone, otp, role, businessId,
+      verified: false, expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(), createdAt: new Date().toISOString(),
     }
     d.otpSessions.push(session)
     writeDB(d)
@@ -205,7 +224,7 @@ export const db = {
   },
   verifyOtp(phone: string, otp: string, role: 'business' | 'customer'): OtpSession | null {
     const d = readDB()
-    const s = d.otpSessions.find(o => o.phone === phone && o.otp === otp && o.role === role && !o.verified && new Date(o.expiresAt) > new Date())
+    const s = d.otpSessions.find(o => o.channel === 'whatsapp' && o.phone === phone && o.otp === otp && o.role === role && !o.verified && new Date(o.expiresAt) > new Date())
     if (!s) return null
     const idx = d.otpSessions.findIndex(o => o.id === s.id)
     d.otpSessions[idx].verified = true
@@ -213,7 +232,32 @@ export const db = {
     return s
   },
 
-  // Stats
+  // ── OTP: Email / business registration (NEW) ───────────
+  createEmailOtp(email: string, pending: PendingBusiness, role: 'business' | 'customer' = 'business'): OtpSession {
+    const d = readDB()
+    const e = normEmail(email)
+    d.otpSessions = d.otpSessions.filter(o => !(o.channel === 'email' && o.email === e && o.role === role))
+    const otp = Math.floor(100000 + Math.random() * 900000).toString()
+    const session: OtpSession = {
+      id: uuidv4(), channel: 'email', email: e, otp, role, pending,
+      verified: false, expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(), createdAt: new Date().toISOString(),
+    }
+    d.otpSessions.push(session)
+    writeDB(d)
+    return session
+  },
+  verifyEmailOtp(email: string, otp: string, role: 'business' | 'customer' = 'business'): OtpSession | null {
+    const d = readDB()
+    const e = normEmail(email)
+    const s = d.otpSessions.find(o => o.channel === 'email' && o.email === e && o.otp === otp && o.role === role && !o.verified && new Date(o.expiresAt) > new Date())
+    if (!s) return null
+    const idx = d.otpSessions.findIndex(o => o.id === s.id)
+    d.otpSessions[idx].verified = true
+    writeDB(d)
+    return s   // caller reads s.pending to create the business
+  },
+
+  // ── Stats ──────────────────────────────────────────────
   getBusinessStats(businessId: string) {
     const d = readDB()
     const customers = d.customers.filter(c => c.businessId === businessId)
@@ -228,7 +272,13 @@ export const db = {
       totalCustomers: customers.length,
       todayScans,
       totalRewards,
-      returningRate: customers.length > 0 ? Math.round((returning / customers.length) * 100) : 0
+      returningRate: customers.length > 0 ? Math.round((returning / customers.length) * 100) : 0,
     }
-  }
+  },
+}
+
+/** Strip sensitive fields before sending a Business to any client. */
+export function toPublicBusiness(b: Business): Omit<Business, 'passwordHash'> {
+  const { passwordHash: _omit, ...rest } = b
+  return rest
 }

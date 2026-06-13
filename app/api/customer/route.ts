@@ -1,5 +1,6 @@
+// app/api/customer/route.ts
 import { NextRequest, NextResponse } from 'next/server'
-import { db } from '@/lib/db'
+import { db, toPublicBusiness } from '@/lib/db'
 import { verifyToken } from '@/lib/auth'
 
 export async function GET(req: NextRequest) {
@@ -22,7 +23,14 @@ export async function GET(req: NextRequest) {
   const allBusinesses = db.getCustomerAllBusinesses(phone)
   const totalSaved = db.getTotalSaved(customerId)
 
-  return NextResponse.json({ customer, business, pending, history, allBusinesses, totalSaved })
+  return NextResponse.json({
+    customer,
+    business: toPublicBusiness(business),
+    pending,
+    history,
+    allBusinesses: allBusinesses.map(x => ({ ...x, business: x.business ? toPublicBusiness(x.business) : undefined })),
+    totalSaved,
+  })
 }
 
 export async function PATCH(req: NextRequest) {
