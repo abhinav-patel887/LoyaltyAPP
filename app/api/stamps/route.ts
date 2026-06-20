@@ -12,15 +12,15 @@ export async function POST(req: NextRequest) {
 
   const { customerId, businessId, phone } = token as { customerId: string; businessId: string; phone: string; role: 'customer' }
 
-  const customer = db.findCustomerById(customerId)
-  const business = db.findBusinessById(businessId)
+  const customer = await db.findCustomerById(customerId)
+  const business = await db.findBusinessById(businessId)
   if (!customer || !business) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
   if (customer.stamps >= business.stampGoal) {
     return NextResponse.json({ error: 'Reward already unlocked — redeem it first!' }, { status: 400 })
   }
 
-  const request = db.createStampRequest({
+  const request = await db.createStampRequest({
     businessId,
     customerId,
     customerPhone: phone,
@@ -41,16 +41,26 @@ export async function PATCH(req: NextRequest) {
   const { requestId, action, billAmount } = await req.json()
   if (!requestId || !action) return NextResponse.json({ error: 'requestId and action required' }, { status: 400 })
 
-  const resolved = db.resolveStampRequest(requestId, action, billAmount)
+  const resolved = await db.resolveStampRequest(requestId, action, billAmount)
   if (!resolved) return NextResponse.json({ error: 'Request not found' }, { status: 404 })
 
   if (action === 'approved') {
-    const business = db.findBusinessById(resolved.businessId)
-    const customer = db.findCustomerById(resolved.customerId)
+    const business = await db.findBusinessById(resolved.businessId)
+    const customer = await db.findCustomerById(resolved.customerId)
     if (business && customer) {
       const newStamps = customer.stamps + 1
       const newVisits = customer.totalVisits + 1
-      db.updateCustomer(customer.id, { stamps: newStamps, totalVisits: newVisits, lastVisit: new Date().toISOString() })
+      await db.updateCustomer(customer.id, {
+        stamps: newStamps,
+        totalVisits: newVisits,
+        totalSpend: (customer.totalSpend || 0) + Number(billAmount || 0),
+        lastVisit: new Date(),
+      })
+      // Platform / churn signals
+      await db.updateBusiness(business.id, {
+        lastScanAt: new Date(),
+        totalScansAllTime: (business.totalScansAllTime || 0) + 1,
+      })
 
       const remaining = business.stampGoal - newStamps
       if (newStamps >= business.stampGoal) {

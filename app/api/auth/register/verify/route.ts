@@ -9,20 +9,18 @@ export async function POST(req: NextRequest) {
     if (!email || !otp) {
       return NextResponse.json({ error: 'Email and code are required' }, { status: 400 })
     }
-
     const mail = String(email).trim().toLowerCase()
-    const session = db.verifyEmailOtp(mail, String(otp).trim())
+    const session = await db.verifyEmailOtp(mail, String(otp).trim())
     if (!session || !session.pending) {
       return NextResponse.json({ error: 'Invalid or expired code' }, { status: 401 })
     }
 
     const p = session.pending
-    // Guard against a duplicate created between "start" and "verify"
-    if (db.findBusinessByEmail(p.email) || db.findBusinessByPhone(p.phone)) {
+    if ((await db.findBusinessByEmail(p.email)) || (await db.findBusinessByPhone(p.phone))) {
       return NextResponse.json({ error: 'Account already exists. Please sign in.' }, { status: 409 })
     }
 
-    const business = db.createBusiness({
+    const business = await db.createBusiness({
       name: p.name,
       ownerName: p.ownerName,
       email: p.email,

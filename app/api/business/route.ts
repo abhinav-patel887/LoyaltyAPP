@@ -2,6 +2,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { db, toPublicBusiness } from '@/lib/db'
 import { verifyToken } from '@/lib/auth'
+import { getOwnerAnalyticsV1 } from '@/lib/analytics'
+
 
 function getBizFromToken(req: NextRequest) {
   const auth = req.headers.get('authorization')
@@ -12,10 +14,10 @@ function getBizFromToken(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  // Public lookup by ?id= (customer scan page shows the business name early)
+  // Public lookup by ?id= (customer scan page shows the name early)
   const publicId = req.nextUrl.searchParams.get('id')
   if (publicId) {
-    const business = db.findBusinessById(publicId)
+    const business = await db.findBusinessById(publicId)
     if (!business) return NextResponse.json({ error: 'Not found' }, { status: 404 })
     return NextResponse.json({
       business: { id: business.id, name: business.name, address: business.address, stampGoal: business.stampGoal, rewardText: business.rewardText },
@@ -25,15 +27,25 @@ export async function GET(req: NextRequest) {
   const t = getBizFromToken(req)
   if (!t) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
-  const business = db.findBusinessById(t.businessId)
+  const business = await db.findBusinessById(t.businessId)
   if (!business) return NextResponse.json({ error: 'Not found' }, { status: 404 })
 
-  const stats = db.getBusinessStats(t.businessId)
-  const customers = db.getBusinessCustomers(t.businessId)
-  const pending = db.getPendingRequests(t.businessId)
-  const activity = db.getRecentActivity(t.businessId)
+  const [analytics, customers, pending, activity] = await Promise.all([
+    getOwnerAnalyticsV1(t.businessId),
+    db.getBusinessCustomers(t.businessId),
+    db.getPendingRequests(t.businessId),
+    db.getRecentActivity(t.businessId),
+  ])
 
-  return NextResponse.json({ business: toPublicBusiness(business), stats, customers, pending, activity })
+  // Back-compat shape for the current dashboard cards
+  const stats = {
+    totalCustomers: analytics.totalCustomers,
+    todayScans: analytics.scansToday,
+    totalRewards: analytics.rewardsRedeemed,
+    returningRate: analytics.returnRate,
+  }
+
+  return NextResponse.json({ business: toPublicBusiness(business), stats, analytics, customers, pending, activity })
 }
 
 export async function PATCH(req: NextRequest) {
@@ -47,7 +59,7 @@ export async function PATCH(req: NextRequest) {
     if (data[key] !== undefined) update[key] = data[key]
   }
 
-  const business = db.updateBusiness(t.businessId, update)
+  const business = await db.updateBusiness(t.businessId, update)
   if (!business) return NextResponse.json({ error: 'Not found' }, { status: 404 })
   return NextResponse.json({ business: toPublicBusiness(business) })
 }

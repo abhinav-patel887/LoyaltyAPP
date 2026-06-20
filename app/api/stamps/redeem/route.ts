@@ -10,21 +10,21 @@ export async function POST(req: NextRequest) {
   if (!token || token.role !== 'business') return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { customerId, savedAmount } = await req.json()
-  const customer = db.findCustomerById(customerId)
+  const customer = await db.findCustomerById(customerId)
   if (!customer) return NextResponse.json({ error: 'Customer not found' }, { status: 404 })
 
-  const business = db.findBusinessById(customer.businessId)
+  const business = await db.findBusinessById(customer.businessId)
   if (!business) return NextResponse.json({ error: 'Business not found' }, { status: 404 })
 
   if (customer.stamps < business.stampGoal) {
     return NextResponse.json({ error: 'Not enough stamps' }, { status: 400 })
   }
 
-  db.updateCustomer(customer.id, {
+  await db.updateCustomer(customer.id, {
     stamps: 0,
     redeemed: customer.redeemed + 1,
     totalSaved: (customer.totalSaved || 0) + Number(savedAmount || 0),
-    lastVisit: new Date().toISOString(),
+    lastVisit: new Date(),
   })
 
   await sendWhatsAppMessage(customer.phone,
