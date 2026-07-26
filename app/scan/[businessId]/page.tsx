@@ -1,7 +1,8 @@
 'use client'
-import { useState, useEffect, useRef, useCallback } from 'react'
+import { useState, useEffect, useCallback } from 'react'
 import { useParams } from 'next/navigation'
 import type { Business, Customer, StampRequest } from '@/lib/types'
+import { Bold } from 'lucide-react'
 
 /**
  * Orbitly — Customer Scan / Stamp Card (mobile-only)
@@ -13,22 +14,35 @@ import type { Business, Customer, StampRequest } from '@/lib/types'
  * screen — submit once and you're in.
  *
  * Tabs, in order: History | My Stamps | My Clubs  (My Stamps is default)
+ *
+ * Color palette matches the owner dashboard (app/dashboard/page.tsx) so the
+ * brand looks identical across both surfaces.
  */
 
 const colors = {
-  deepViolet: '#0D0618', midnight: '#2E1065', iconDark: '#4C1D95', authority: '#6D28D9',
-  vivid: '#7C3AED', soft: '#A78BFA', lavender: '#C4B5FD', lightLavender: '#DDD6FE',
-  aiGradientEnd: '#E9D5FF', lavenderWhite: '#F5F0FF', white: '#FFFFFF', cardDark: '#130A2A',
+  midnight: '#1B1533',      // primary text — same as dashboard's DARK
+  iconDark: '#4C1D95',      // dark stop for gradients
+  authority: '#6D28D9',     // dashboard's `authority`
+  vivid: '#7C3AED',         // dashboard's `vivid`
+  soft: '#A78BFA',
+  lavender: '#C4B5FD',
+  lightLavender: '#DDD6FE',
+  lavenderWhite: '#F7F6FB', // same as dashboard's PAGE
+  white: '#FFFFFF',
 } as const
-const bodyMuted = 'rgba(46,16,101,0.66)'
-const iconTint = 'rgba(124,58,237,0.10)'
-const danger = '#E5484D'
-const green = '#16A34A'
+const bodyMuted = '#6B7185'                // same as dashboard's MUT
+const iconTint = 'rgba(124,58,237,0.10)'   // same as dashboard's lavenderTint
+const danger = '#E5484D'                   // same as dashboard's DANGER
+const green = '#16A34A'                    // same as dashboard's GREEN
 const amber = '#B45309'
 const amberBg = 'rgba(180,83,9,0.10)'
 const fontDisplay = "'Sora', system-ui, sans-serif"
 const fontBody = "'Plus Jakarta Sans', system-ui, sans-serif"
-const FONTS_HREF = 'https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap'
+const FONTS_HREF =
+  'https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap'
+
+/** Path to the Orbitly logo image, served from /public. */
+const LOGO_SRC = '/Logooo.png'
 
 type CustomerWithBusiness = Customer & { business: Business | undefined }
 interface CustomerData {
@@ -46,7 +60,9 @@ function useBrandFonts() {
     const id = 'orbitly-fonts'
     if (document.getElementById(id)) return
     const link = document.createElement('link')
-    link.id = id; link.rel = 'stylesheet'; link.href = FONTS_HREF
+    link.id = id
+    link.rel = 'stylesheet'
+    link.href = FONTS_HREF
     document.head.appendChild(link)
   }, [])
 }
@@ -70,6 +86,9 @@ export default function ScanPage() {
   const [requesting, setRequesting] = useState(false)
   const [newStamp, setNewStamp] = useState(false)
   const [activeTab, setActiveTab] = useState<Tab>('stamps')
+
+  // ── Logo (falls back to the OrbitMark icon if the image fails to load) ──
+  const [logoError, setLogoError] = useState(false)
 
   useEffect(() => {
     if (businessId && businessId !== 'demo') {
@@ -173,11 +192,32 @@ export default function ScanPage() {
     )
   }
 
+  /**
+   * Title-card lockup: small Orbitly wordmark, a muted "presents" eyebrow,
+   * then the host business as the actual hero. Used once, on first entry —
+   * the same beat a streaming or ticketing app uses before handing the
+   * screen over to the actual show/venue.
+   */
   function BrandHeader() {
     return (
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
-        <OrbitMark />
-        <span style={{ fontFamily: fontDisplay, fontSize: 19, fontWeight: 800, letterSpacing: '-0.02em', color: colors.midnight }}>Orbitly</span>
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          {!logoError ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={LOGO_SRC}
+              alt="Orbitly"
+              style={{ height: 40, width: 40, borderRadius: 6, objectFit: 'cover', display: 'block' }}
+              onError={() => setLogoError(true)}
+            />
+          ) : (
+            <OrbitMark size={24} />
+          )}
+          <span style={{ fontFamily: fontDisplay, fontSize: 15, fontWeight: 700, letterSpacing: '-0.01em', color: colors.midnight }}>Orbitly</span>
+        </div>
+        <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.18em', textTransform: 'uppercase', color: colors.soft, marginTop: 5 }}>
+          presents
+        </span>
       </div>
     )
   }
@@ -204,9 +244,16 @@ export default function ScanPage() {
         <BrandHeader />
 
         {displayBiz && (
-          <div style={{ textAlign: 'center', margin: '22px 0 6px' }}>
-            <p style={{ fontFamily: fontDisplay, fontSize: 21, fontWeight: 800, color: colors.midnight, margin: 0, letterSpacing: '-0.02em' }}>{displayBiz.name}</p>
-            {displayBiz.address && <p style={{ fontSize: 12.5, color: bodyMuted, margin: '4px 0 0' }}>{displayBiz.address}</p>}
+          <div className="orb-rise" style={{ textAlign: 'center', margin: '18px 0 4px' }}>
+            <span style={{
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 56, height: 56, borderRadius: 16,
+              background: `linear-gradient(135deg, ${colors.iconDark}, ${colors.vivid})`, boxShadow: '0 14px 28px -12px rgba(124,58,237,0.55)',
+              fontFamily: fontDisplay, fontSize: 22, fontWeight: 800, color: colors.white, marginBottom: 12,
+            }}>
+              {displayBiz.name.charAt(0)}
+            </span>
+            <p style={{ fontFamily: fontDisplay, fontSize: 25, fontWeight: 800, color: colors.midnight, margin: 0, letterSpacing: '-0.02em', lineHeight: 1.2 }}>{displayBiz.name}</p>
+            {displayBiz.address && <p style={{ fontSize: 12.5, color: bodyMuted, margin: '5px 0 0' }}>{displayBiz.address}</p>}
           </div>
         )}
 
@@ -262,104 +309,107 @@ export default function ScanPage() {
 
   /* ───────────────────────── Card (main) screen ───────────────────────── */
   return (
-    <div style={{ minHeight: '100vh', width: '100%', maxWidth: 430, margin: '0 auto', background: colors.lavenderWhite, fontFamily: fontBody, display: 'flex', flexDirection: 'column' }}>
+    <div style={{ minHeight: '100vh', width: '100%', maxWidth: 430, margin: '0 auto', background: colors.white, fontFamily: fontBody, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
       <RegisterStyles />
 
-      <div style={{ padding: '18px 20px 14px', background: colors.white, borderBottom: `1px solid ${colors.lightLavender}` }}>
-        <BrandHeader />
+      <div style={{ padding: '14px 18px', background: colors.white, borderBottom: `1px solid ${colors.lightLavender}`, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+          {!logoError ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img src={LOGO_SRC} alt="Orbitly" style={{ height: 35, width: 35, borderRadius: 6, objectFit: 'cover', display: 'block' }} onError={() => setLogoError(true)} />
+          ) : (
+            <OrbitMark size={24} />
+          )}
+          <span style={{ fontFamily: fontDisplay, fontSize: 16, fontWeight: 700, letterSpacing: '-0.01em', color: colors.midnight }}>Orbitly</span>
+        </div>
+        <span style={{
+          width: 32, height: 32, borderRadius: '50%', background: iconTint, flexShrink: 0,
+          display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: fontDisplay, fontWeight: 700, fontSize: 12.5, color: colors.authority,
+        }}>
+          {(customer?.name || 'M').charAt(0).toUpperCase()}
+        </span>
       </div>
 
-      <div style={{ flex: 1, padding: '18px 16px 90px', overflowY: 'auto' }}>
-        <div style={{ marginBottom: 16 }}>
-          <p style={{ fontFamily: fontDisplay, fontSize: 23, fontWeight: 800, color: colors.midnight, margin: 0, letterSpacing: '-0.02em' }}>
-            Hi, {customer?.name || 'there'} 👋
-          </p>
-          {business && <p style={{ fontSize: 13.5, color: bodyMuted, margin: '4px 0 0' }}>at <b style={{ color: colors.authority }}>{business.name}</b></p>}
-        </div>
-
+      <div style={{ flex: 1, padding: '28px 24px 100px', overflowY: 'auto' }}>
         {totalSaved > 0 && (
-          <div className="orb-rise" style={{ background: `linear-gradient(135deg, ${colors.iconDark}, ${colors.vivid})`, borderRadius: 18, padding: '16px 18px', marginBottom: 14, display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div>
-              <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.75)', marginBottom: 4, letterSpacing: '0.06em', textTransform: 'uppercase', fontWeight: 600 }}>Total saved here</div>
-              <div style={{ fontFamily: fontDisplay, fontSize: 27, color: colors.white, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.1 }}>₹{totalSaved.toLocaleString('en-IN')}</div>
-              <div style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.9)', marginTop: 5, fontWeight: 500 }}>
-                Across {customer?.redeemed || 0} reward{(customer?.redeemed || 0) !== 1 ? 's' : ''} earned 🎉
-              </div>
+          <div className="orb-rise" style={{ background: `linear-gradient(135deg, ${colors.iconDark}, ${colors.vivid})`, borderRadius: 16, padding: '14px 18px', marginBottom: 16 }}>
+            <div style={{ fontSize: 10.5, color: 'rgba(255,255,255,0.7)', marginBottom: 4, letterSpacing: '0.08em', textTransform: 'uppercase', fontWeight: 600 }}>Saved here so far</div>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}>
+              <span style={{ fontFamily: fontDisplay, fontSize: 25, color: colors.white, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.1 }}>₹{totalSaved.toLocaleString('en-IN')}</span>
+              <span style={{ fontSize: 12.5, color: 'rgba(255,255,255,0.75)', fontWeight: 500 }}>
+                across {customer?.redeemed || 0} reward{(customer?.redeemed || 0) !== 1 ? 's' : ''}
+              </span>
             </div>
-            <span style={{ fontSize: 30 }}>💰</span>
           </div>
         )}
 
         {activeTab === 'stamps' && (
           <div className="orb-rise">
-            <div style={{ background: colors.white, borderRadius: 20, padding: '22px 20px', marginBottom: 14, boxShadow: '0 24px 60px -36px rgba(76,29,149,0.28)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 18 }}>
-                <div>
-                  <div style={{ fontSize: 12.5, color: bodyMuted, marginBottom: 2 }}>Your stamps</div>
-                  <div style={{ fontFamily: fontDisplay, fontSize: 25, fontWeight: 800, color: colors.midnight, letterSpacing: '-0.02em' }}>
-                    {stamps}<span style={{ color: bodyMuted, fontSize: 16, fontWeight: 600 }}>/{goal}</span>
-                  </div>
-                </div>
-                {hasReward && <Badge tone="green">Reward ready!</Badge>}
-                {pending && !hasReward && <Badge tone="amber">Waiting for cashier…</Badge>}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 28 }}>
+             
+              <div style={{ minWidth: 0 }}>
+                <p style={{ fontFamily: fontDisplay, fontSize: 25, fontWeight: 800, color: colors.midnight, margin: '10px 0 0', letterSpacing: '-0.02em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {business?.name || 'Your card'}
+                </p>
+                <p style={{ fontSize: 14,fontWeight:700,color: bodyMuted, margin: '10px 0 0', letterSpacing: '0.02em' }}>
+                   Buy ₹{business?.minAmount ?? 0} or more  <br /> <span style={{ marginTop: 5, display: 'inline-block' }}> to get a stamp</span>
+                </p>
               </div>
+            </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(goal, 5)}, 1fr)`, gap: 10, marginBottom: 18 }}>
+            <div style={{ borderRadius: 20, padding: '30px 15px', marginBottom: 14 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.min(goal, 4)}, 1fr)`, gap: 12, marginBottom: 18 }}>
                 {Array.from({ length: goal }, (_, i) => {
                   const filled = i < stamps
                   const isPending = !filled && pending && i === stamps
                   return (
                     <div key={i} className={filled && newStamp && i === stamps - 1 ? 'orb-stamp-pop' : ''} style={{
-                      aspectRatio: '1', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                      background: filled ? `linear-gradient(135deg, ${colors.iconDark}, ${colors.vivid})` : isPending ? amberBg : colors.lavenderWhite,
-                      border: filled ? 'none' : isPending ? `2px dashed ${amber}` : `2px dashed ${colors.lavender}`,
-                      transition: 'all .3s ease',
+                      width:60, height:60 ,marginBottom:8, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      background: filled ? `linear-gradient(135deg, ${colors.vivid}, ${colors.iconDark})` : isPending ? amberBg : 'transparent',
+                      border: filled ? 'none' : isPending ? `1.5px dashed ${amber}` : `1.5px dashed ${colors.lavender}`,
                     }}>
-                      {filled ? <OrbitMark size={18} stroke={colors.white} fill="none" />
-                        : isPending ? <span className="orb-spin" style={{ width: 14, height: 14, borderRadius: '50%', border: `2px solid rgba(180,83,9,0.25)`, borderTopColor: amber, display: 'block' }} />
-                        : <span style={{ fontSize: 12, color: colors.soft, fontWeight: 700 }}>{i + 1}</span>}
+                      {filled ? <GiftIcon size={25} color={colors.white} />
+                        : isPending ? <span className="orb-spin" style={{ width: 13, height: 13, borderRadius: '50%', border: '2px solid rgba(180,83,9,0.25)', borderTopColor: amber, display: 'block' }} />
+                        : null}
                     </div>
                   )
                 })}
               </div>
 
-              <div style={{ height: 8, background: colors.lavenderWhite, borderRadius: 99, overflow: 'hidden' }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: colors.midnight, textAlign: 'center', marginBottom: 15 }}>
+                {stamps} / {goal} stamps collected
+              </div>
+              <div style={{ height: 7, background: colors.lavenderWhite, borderRadius: 99, overflow: 'hidden' }}>
                 <div style={{ height: '100%', borderRadius: 99, width: `${Math.min((stamps / goal) * 100, 100)}%`, transition: 'width .5s ease', background: hasReward ? green : `linear-gradient(90deg, ${colors.authority}, ${colors.vivid})` }} />
-              </div>
-              <div style={{ marginTop: 8, fontSize: 13, fontWeight: 600, color: colors.midnight, textAlign: 'center' }}>
-                {stamps} / {goal} Stamps Collected
-              </div>
-              <div style={{ marginTop: 6, fontSize: 12.5, color: bodyMuted, textAlign: 'center', lineHeight: 1.5 }}>
-                {hasReward ? 'Show this screen to the cashier to redeem'
-                  : pending ? 'Waiting for cashier to confirm your purchase'
-                  : `${goal - stamps} more visit${goal - stamps !== 1 ? 's' : ''} to earn your reward`}
               </div>
             </div>
 
-            <div className={hasReward ? 'orb-rise' : ''} style={{
-              borderRadius: 18, padding: '16px 18px', marginBottom: 14, display: 'flex', alignItems: 'center', gap: 14,
-              background: hasReward ? `linear-gradient(135deg, ${colors.authority}, ${colors.vivid})` : colors.white,
-              boxShadow: hasReward ? 'none' : '0 18px 40px -30px rgba(76,29,149,0.25)',
-              border: hasReward ? 'none' : `1px solid ${colors.lightLavender}`,
-            }}>
-              <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 44, height: 44, borderRadius: 12, background: hasReward ? 'rgba(255,255,255,0.18)' : iconTint, flexShrink: 0, fontSize: 22 }}>🎁</span>
+            <div style={{ borderRadius: 16, padding: '14px 16px', marginTop:20,marginBottom: 20, display: 'flex', alignItems: 'center', gap: 13, background: colors.white, border: `1px solid ${colors.lightLavender}` }}>
+              <span style={{ width: 40, height: 40, borderRadius: 11, background: iconTint, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, color: colors.authority }}>
+                <GiftIcon size={19} />
+              </span>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 11.5, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: hasReward ? 'rgba(255,255,255,0.75)' : colors.vivid, marginBottom: 2 }}>Reward</div>
-                <div style={{ fontFamily: fontDisplay, fontSize: 15.5, fontWeight: 700, color: hasReward ? colors.white : colors.midnight, lineHeight: 1.3 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: colors.vivid, marginBottom: 2 }}>Reward</div>
+                <div style={{ fontFamily: fontDisplay, fontSize: 15, fontWeight: 700, color: colors.midnight, lineHeight: 1.3 }}>
                   {business?.rewardText || 'Loyalty reward'}
                 </div>
-                <div style={{ fontSize: 12, color: hasReward ? 'rgba(255,255,255,0.8)' : bodyMuted, marginTop: 3 }}>
-                  {hasReward ? 'Ask the cashier to scan and redeem' : `Unlocks on your ${goal}${ordinalSuffix(goal)} stamp`}
+                <div style={{ fontSize: 12, color: bodyMuted, marginTop: 2 }}>
+                  {hasReward ? 'Ready — show this screen to the cashier'
+                    : pending ? 'Waiting for the cashier to confirm your purchase'
+                    : `on your ${goal}${goal === 1 ? 'st' : goal === 2 ? 'nd' : goal === 3 ? 'rd' : 'th'} stamp`}
                 </div>
               </div>
             </div>
 
             {!hasReward && !pending && (
-              <GradButton onClick={requestStamp} loading={requesting} loadingText="Requesting…">Request stamp →</GradButton>
+              <GradButton  onClick={requestStamp} loading={requesting} loadingText="Requesting…">Request stamp →</GradButton>
+            )}
+            {hasReward && (
+              <div style={{ textAlign: 'center',marginTop:10, fontSize: 12.5, fontWeight: 700, color: green, margin: '2px 0' }}>Reward unlocked</div>
             )}
             {error && <ErrorText center>{error}</ErrorText>}
-            <p style={{ fontSize: 12, color: bodyMuted, textAlign: 'center', lineHeight: 1.6, marginTop: 10 }}>
-              {customer?.totalVisits ? `${customer.totalVisits} total visit${customer.totalVisits !== 1 ? 's' : ''}` : 'Your first visit!'}
+            <p style={{ fontSize: 12, color: bodyMuted, textAlign: 'center', lineHeight: 1.6, marginTop: 14 }}>
+              {customer?.totalVisits ? `${customer.totalVisits} total visit${customer.totalVisits !== 1 ? 's' : ''}` : 'Your first visit'}
               {customer?.redeemed ? ` · ${customer.redeemed} reward${customer.redeemed > 1 ? 's' : ''} earned` : ''}
             </p>
           </div>
@@ -368,7 +418,7 @@ export default function ScanPage() {
         {activeTab === 'history' && (
           <div className="orb-rise">
             {!data?.history?.length ? (
-              <EmptyState icon="📋" title="No history yet" body={`Your stamp activity at ${business?.name || 'this business'} will appear here`} />
+              <EmptyState icon={<ClockIcon />} title="No history yet" body={`Your stamp activity at ${business?.name || 'this business'} will appear here`} />
             ) : (
               <div style={{ background: colors.white, borderRadius: 18, overflow: 'hidden', boxShadow: '0 18px 40px -30px rgba(76,29,149,0.25)' }}>
                 <div style={{ padding: '13px 16px', borderBottom: `1px solid ${colors.lightLavender}`, background: colors.lavenderWhite }}>
@@ -401,7 +451,7 @@ export default function ScanPage() {
         {activeTab === 'clubs' && (
           <div className="orb-rise">
             {!data?.allBusinesses?.length ? (
-              <EmptyState icon="🏪" title="No clubs yet" body="Visit more businesses to see them here" />
+              <EmptyState icon={<StoreIcon />} title="No clubs yet" body="Visit more businesses to see them here" />
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                 {data.allBusinesses.map((cb) => {
@@ -448,11 +498,6 @@ export default function ScanPage() {
 
 /* ───────────────────────── Shared bits ───────────────────────── */
 
-function ordinalSuffix(n: number) {
-  const s = ['th', 'st', 'nd', 'rd']; const v = n % 100
-  return s[(v - 20) % 10] || s[v] || s[0]
-}
-
 function GradButton({ onClick, loading, loadingText, children }: { onClick: () => void; loading: boolean; loadingText: string; children: React.ReactNode }) {
   return (
     <button onClick={onClick} disabled={loading} className="orb-grad-btn" style={{
@@ -481,10 +526,10 @@ function Badge({ tone, children }: { tone: 'green' | 'amber' | 'violet'; childre
   return <span style={{ fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 99, background: map.bg, color: map.fg, whiteSpace: 'nowrap' }}>{children}</span>
 }
 
-function EmptyState({ icon, title, body }: { icon: string; title: string; body: string }) {
+function EmptyState({ icon, title, body }: { icon: React.ReactNode; title: string; body: string }) {
   return (
-    <div style={{ background: colors.white, borderRadius: 18, padding: '46px 24px', textAlign: 'center', boxShadow: '0 18px 40px -30px rgba(76,29,149,0.25)' }}>
-      <div style={{ fontSize: 30, marginBottom: 10 }}>{icon}</div>
+    <div style={{ background: colors.white, borderRadius: 18, padding: '46px 24px', textAlign: 'center', border: `1px solid ${colors.lightLavender}` }}>
+      <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 46, height: 46, borderRadius: '50%', background: iconTint, color: colors.authority, marginBottom: 14 }}>{icon}</span>
       <div style={{ fontWeight: 700, fontSize: 15, color: colors.midnight, marginBottom: 5 }}>{title}</div>
       <div style={{ fontSize: 13.5, color: bodyMuted }}>{body}</div>
     </div>
@@ -494,7 +539,15 @@ function EmptyState({ icon, title, body }: { icon: string; title: string; body: 
 function BottomNav({ active, onChange }: { active: Tab; onChange: (t: Tab) => void }) {
   const items: { key: Tab; label: string; icon: React.ReactNode }[] = [
     { key: 'history', label: 'History', icon: <ClockIcon /> },
-    { key: 'stamps', label: 'My Stamps', icon: <OrbitMark size={22} stroke={active === 'stamps' ? colors.white : colors.authority} /> },
+    { key: 'stamps', label: 'My Stamps', icon: <img
+      src={LOGO_SRC}
+      alt="Orbitly"
+      style={{
+        height: 40,
+        width: 40,
+        display: 'block'
+      }}
+    /> },
     { key: 'clubs', label: 'My Clubs', icon: <StoreIcon /> },
   ]
   return (
@@ -506,8 +559,8 @@ function BottomNav({ active, onChange }: { active: Tab; onChange: (t: Tab) => vo
           <button key={it.key} onClick={() => onChange(it.key)} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4, background: 'none', border: 'none', cursor: 'pointer', flex: 1, fontFamily: fontBody, padding: 0 }}>
             <span style={{
               display: 'flex', alignItems: 'center', justifyContent: 'center',
-              width: isCenter ? 46 : 26, height: isCenter ? 46 : 26, borderRadius: '50%',
-              background: isCenter ? `linear-gradient(135deg, ${colors.authority}, ${colors.vivid})` : 'transparent',
+              width: isCenter ? 56 : 26, height: isCenter ? 56 : 26, borderRadius: '50%',
+              background: isCenter ? `linear-gradient(135deg, ${colors.white}, ${colors.white})` : 'transparent',
               marginTop: isCenter ? -22 : 0, boxShadow: isCenter ? '0 10px 24px -8px rgba(124,58,237,0.55)' : 'none',
               color: isActive && !isCenter ? colors.authority : colors.soft, transition: 'all .15s ease',
             }}>
@@ -536,6 +589,18 @@ function StoreIcon() {
       <path d="M4 9.5a2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0 2.5 2.5 0 0 0 5 0" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M5 11v8h14v-8" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
       <path d="M10 19v-4h4v4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  )
+}
+/** Small gift-box mark used for a filled/earned stamp and the reward badge. */
+function GiftIcon({ size = 20, color = 'currentColor' }: { size?: number; color?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <rect x="3" y="8" width="18" height="4" rx="1" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+      <path d="M5 12h14v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8Z" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+      <path d="M12 8v13" stroke={color} strokeWidth="2" />
+      <path d="M12 8c-1.4 0-4-.6-4-2.75A2.25 2.25 0 0 1 10.25 3C12 3 12 6.2 12 8Z" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+      <path d="M12 8c1.4 0 4-.6 4-2.75A2.25 2.25 0 0 0 13.75 3C12 3 12 6.2 12 8Z" stroke={color} strokeWidth="2" strokeLinejoin="round" />
     </svg>
   )
 }

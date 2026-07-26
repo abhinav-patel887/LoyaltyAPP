@@ -37,6 +37,7 @@ const GREENBG = 'rgba(22,163,74,0.12)'
 const DANGER = '#E5484D'
 const fontDisplay = "'Sora', system-ui, sans-serif"
 const fontBody = "'Plus Jakarta Sans', system-ui, sans-serif"
+const LOGO_SRC = '/Logooo.png';
 
 type ViewKey = 'dashboard' | 'requests' | 'customers' | 'loyalty' | 'rewards' | 'analytics' | 'profile' | 'settings'
 const NAV: ReadonlyArray<{ key: ViewKey; label: string; Icon: LucideIcon }> = [
@@ -93,6 +94,7 @@ function useBrandFonts() {
 export default function Dashboard() {
   useBrandFonts()
   const router = useRouter()
+  const [logoError, setLogoError] = useState(false)
   const [data, setData] = useState<DashData | null>(null)
   const [view, setView] = useState<ViewKey>('dashboard')
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -225,8 +227,15 @@ export default function Dashboard() {
       {/* Sidebar */}
       <aside className={`dash-side ${sidebarOpen ? 'open' : ''}`}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '22px 22px 10px' }}>
-          <OrbitMark />
+          
+          <img src={LOGO_SRC} alt="Orbitly" style={{
+                height: 50,
+                width: 56,
+                display: 'block'
+              }} onError={() => setLogoError(true)} />
+          {/* Remove this span if your logo.png already includes the wordmark */}
           <span style={{ fontFamily: fontDisplay, fontSize: 21, fontWeight: 800, letterSpacing: '-0.02em', color: DARK }}>Orbitly</span>
+        
         </div>
         <nav style={{ padding: '14px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
           {NAV.map(({ key, label, Icon }) => {
