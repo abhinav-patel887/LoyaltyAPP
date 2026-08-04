@@ -3,6 +3,7 @@
 import { useEffect, useState, type CSSProperties, type ChangeEvent } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
+import emailjs from "@emailjs/browser";
 import {
   ArrowRight, ChevronDown, Building2, User, Phone, Mail, Lock, Eye, EyeOff,
   CheckCircle2, Zap, QrCode, BarChart3, ShieldCheck, Star, Users,
@@ -122,19 +123,47 @@ export default function Register() {
 
       setLoading(true)
       try {
-        const res = await fetch('/api/auth/register', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(registerPayload()),
-        })
-        const data = await res.json().catch(() => ({}))
-        if (!res.ok) { setFormError(data.error || 'Could not start registration.'); return }
-        setOtp('')
-        setStep(3)
-      } catch {
-        setFormError('Something went wrong. Please try again.')
-      } finally { setLoading(false) }
-      return
-    }
+        const res = await fetch("/api/auth/register", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(registerPayload()),
+      });
 
+const data = await res.json();
+
+  if (!res.ok) {
+    setFormError(data.error || "Could not start registration.");
+    return;
+  }
+
+  try {
+    await emailjs.send(
+      process.env.NEXT_PUBLIC_EMAILJS_SERVICE_ID!,
+      process.env.NEXT_PUBLIC_EMAILJS_TEMPLATE_ID!,
+      {
+        to_email: data.email,
+        to_name: data.businessName,
+        otp: data.otp,
+      },
+      process.env.NEXT_PUBLIC_EMAILJS_PUBLIC_KEY!
+      
+    );
+
+    setOtp("");
+    setStep(3);
+  } catch (err) {
+    console.error(err);
+    setFormError("Failed to send verification email. Please try again.");
+    return;
+  }
+    } catch {
+      setFormError('Something went wrong. Please try again.')
+    } finally { setLoading(false) }
+    return
+  }
+  
     // ── Step 3: verify code → create account ──
     if (!/^\d{6}$/.test(otp)) { setFormError('Enter the 6-digit code.'); return }
     setLoading(true)
@@ -153,22 +182,51 @@ export default function Register() {
   }
 
   async function resendCode() {
-    setFormError('')
-    setLoading(true)
+    setFormError('');
+    setLoading(true);
     try {
       const res = await fetch('/api/auth/register', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(registerPayload()),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) setFormError(data.error || 'Could not resend the code.')
-    } catch {
-      setFormError('Could not resend the code.')
-    } finally { setLoading(false) }
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(registerPayload()),
+      });
+
+      const data = await res.json();
+
+      if (!res.ok) {
+        setFormError(data.error || 'Could not resend the code.');
+        return;
+      }
+
+      await emailjs.send(
+        process.env.NEXT_PUBLIC_EMAILJS_SERVICE_ID!,
+        process.env.NEXT_PUBLIC_EMAILJS_TEMPLATE_ID!,
+        {
+          to_email: data.email,
+          otp: data.otp,
+        },
+        process.env.NEXT_PUBLIC_EMAILJS_PUBLIC_KEY!
+      );
+    } catch (err) {
+      console.error(err);
+      setFormError('Could not resend the verification email.');
+    } finally {
+      setLoading(false);
+    }
   }
 
-  const isDev = process.env.NODE_ENV !== 'production'
-  const title = step === 3 ? 'Verify your email' : 'Create Business Account'
-  const subtitle = step === 3 ? <>Enter the 6-digit code sent to <b style={{ color: colors.midnight }}>{email}</b></> : `Step ${step} of 2`
+const title =
+  step === 3 ? "Verify your email" : "Create Business Account";
+
+const subtitle =
+  step === 3 ? (
+    <>
+      Enter the 6-digit code sent to{" "}
+      <b style={{ color: colors.midnight }}>{email}</b>
+    </>
+  ) : (
+    `Step ${step} of 2`
+  );
 
   return (
     <main style={{ position: 'relative', minHeight: '100vh', width: '100%', overflow: 'hidden', background: `linear-gradient(180deg, ${colors.white}, ${colors.lavenderWhite})`, fontFamily: fontBody }}>
@@ -294,7 +352,9 @@ export default function Register() {
                     value={otp} onChange={(e: ChangeEvent<HTMLInputElement>) => { setOtp(e.target.value.replace(/\D/g, '').slice(0, 6)); setFormError('') }}
                   />
                 </div>
-                {isDev && <p style={{ margin: '10px 0 0', textAlign: 'center', fontSize: 12.5, color: bodyMuted }}>Dev mode: the code is printed in your terminal.</p>}
+                <p style={{ margin: '10px 0 0', textAlign: 'center', fontSize: 12.5, color: bodyMuted }}>
+                  We've sent a verification code to <strong>{email}</strong>. Please check your inbox and spam folder.
+                </p>
 
                 {formError && <ErrorBanner>{formError}</ErrorBanner>}
                 <SubmitButton loading={loading}>{loading ? 'Verifying…' : 'Verify & Create Account'}</SubmitButton>

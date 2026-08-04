@@ -1,7 +1,7 @@
 // app/api/auth/register/route.ts
 import { NextRequest, NextResponse } from 'next/server'
 import { db } from '@/lib/db'
-import { hashPassword, sendEmailOTP } from '@/lib/auth'
+import { hashPassword } from '@/lib/auth'
 
 const isStrongPassword = (p: string) =>
   p.length >= 8 && /[A-Z]/.test(p) && /[a-z]/.test(p) && /\d/.test(p) && /[^A-Za-z0-9]/.test(p)
@@ -40,12 +40,11 @@ export async function POST(req: NextRequest) {
       businessType: businessType?.trim() || undefined,
     })
 
-    const sent = await sendEmailOTP(mail, session.otp, businessName.trim())
-
     return NextResponse.json({
       success: true,
-      message: sent ? `Verification code sent to ${mail}` : `Code: ${session.otp} (dev mode — email not configured)`,
-      devOtp: process.env.NODE_ENV === 'development' ? session.otp : undefined,
+      email: mail,
+      businessName: businessName.trim(),
+      otp: session.otp,
     })
   } catch (e) {
     console.error(e)

@@ -236,7 +236,6 @@ const gradBtn: CSSProperties = {
   marginTop: 24, width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 10,
   padding: '15px', borderRadius: 14, border: 'none', cursor: 'pointer', fontFamily: fontDisplay, fontSize: 16, fontWeight: 700, color: '#fff',
   background: `linear-gradient(120deg, ${colors.authority}, ${colors.vivid} 60%, ${colors.soft})`,
-  boxShadow: '0 14px 34px -12px rgba(124,58,237,0.6)',
 }
 
 /* ------------------------------- Sub-pieces -------------------------------- */
