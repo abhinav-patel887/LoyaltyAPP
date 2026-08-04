@@ -5,7 +5,7 @@ import {
   LayoutGrid, ClipboardList, Users, Star, Gift, BarChart3, Store, Settings as SettingsIcon,
   ChevronDown, Menu, ArrowRight, ArrowUpRight, LogOut, Coffee, SlidersHorizontal, type LucideIcon,
 } from 'lucide-react'
-import type { Business, Customer, StampRequest } from '@/lib/db'
+import type { Business, Customer, StampRequest } from '@/lib/types'
 
 /**
  * Orbitly — Owner Dashboard (redesigned to match the brand)
@@ -13,9 +13,6 @@ import type { Business, Customer, StampRequest } from '@/lib/db'
  * Pure inline styles + a small <style> block. No Tailwind required.
  * Suggested path: app/dashboard/page.tsx   ·   Icons: npm i lucide-react
  */
-
-const LOGO_SRC = '/Logooo.png'
-
 
 interface DashData {
   business: Business
@@ -40,6 +37,7 @@ const GREENBG = 'rgba(22,163,74,0.12)'
 const DANGER = '#E5484D'
 const fontDisplay = "'Sora', system-ui, sans-serif"
 const fontBody = "'Plus Jakarta Sans', system-ui, sans-serif"
+const LOGO_SRC = '/Logooo.png';
 
 type ViewKey = 'dashboard' | 'requests' | 'customers' | 'loyalty' | 'rewards' | 'analytics' | 'profile' | 'settings'
 const NAV: ReadonlyArray<{ key: ViewKey; label: string; Icon: LucideIcon }> = [
@@ -96,6 +94,7 @@ function useBrandFonts() {
 export default function Dashboard() {
   useBrandFonts()
   const router = useRouter()
+  const [logoError, setLogoError] = useState(false)
   const [data, setData] = useState<DashData | null>(null)
   const [view, setView] = useState<ViewKey>('dashboard')
   const [sidebarOpen, setSidebarOpen] = useState(false)
@@ -227,16 +226,16 @@ export default function Dashboard() {
 
       {/* Sidebar */}
       <aside className={`dash-side ${sidebarOpen ? 'open' : ''}`}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 5, padding: '22px 22px 11px' }}>
-          <img
-            src={LOGO_SRC}
-            alt="Orbitly"
-            style={{ height: 50, width: 'auto', display: 'block' }}
-            onError={(e) => { (e.currentTarget as HTMLImageElement).style.display = 'none' }}
-          />
-          <span style={{ fontFamily: fontDisplay, fontSize: 22, fontWeight: 800, letterSpacing: '-0.02em', color: DARK }}>
-            Orbitly
-          </span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 9, padding: '22px 22px 10px' }}>
+          
+          <img src={LOGO_SRC} alt="Orbitly" style={{
+                height: 50,
+                width: 56,
+                display: 'block'
+              }} onError={() => setLogoError(true)} />
+          {/* Remove this span if your logo.png already includes the wordmark */}
+          <span style={{ fontFamily: fontDisplay, fontSize: 21, fontWeight: 800, letterSpacing: '-0.02em', color: DARK }}>Orbitly</span>
+        
         </div>
         <nav style={{ padding: '14px 14px', display: 'flex', flexDirection: 'column', gap: 4 }}>
           {NAV.map(({ key, label, Icon }) => {
@@ -286,7 +285,6 @@ export default function Dashboard() {
         {/* Content */}
         <div className="dash-content">
           <h1 style={{ fontFamily: fontDisplay, margin: '0 0 24px', fontSize: 30, fontWeight: 800, letterSpacing: '-0.02em', color: DARK }}>{heading}</h1>
-
 
           {/* -------------------- DASHBOARD -------------------- */}
           {view === 'dashboard' && (
@@ -599,11 +597,6 @@ function OrbitMark() {
 
 function DashStyles() {
   return (
-    <>
-    <link
-        rel="stylesheet"
-        href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-      />
     <style>{`
       @keyframes toastIn { from { opacity:0; transform:translateY(-10px); } to { opacity:1; transform:translateY(0); } }
       @keyframes dashSpin { to { transform:rotate(360deg); } }
@@ -639,19 +632,9 @@ function DashStyles() {
       .dash-reject:hover:not(:disabled) { background:${lavenderTint}; }
       .dash-reject:disabled { opacity:.5; cursor:not-allowed; }
 
-      .dash-input { 
-        width:100%; padding:11px 14px; border:1px solid ${LINE}; border-radius:11px; 
-        font-size:15px; font-family:${fontBody};   /* ← already there, good */
-        color:${DARK}; background:#fff; outline:none; 
-      }
+      .dash-input { width:100%; padding:11px 14px; border:1px solid ${LINE}; border-radius:11px; font-size:15px; font-family:${fontBody}; color:${DARK}; background:#fff; outline:none; }
       .dash-input:focus { border-color:${authority}; box-shadow:0 0 0 3px rgba(124,58,237,0.15); }
-      .dash-grad { 
-        padding:12px 22px; border-radius:12px; border:none; cursor:pointer; 
-        font-family:${fontDisplay};   /* ← must be fontDisplay (Sora), not fontBody */
-        font-size:15px; font-weight:700; color:#fff; 
-        background:linear-gradient(120deg, ${authority}, ${vivid}); 
-        box-shadow:0 12px 28px -12px rgba(124,58,237,0.55); 
-      }
+      .dash-grad { padding:12px 22px; border-radius:12px; border:none; cursor:pointer; font-family:${fontDisplay}; font-size:15px; font-weight:700; color:#fff; background:linear-gradient(120deg, ${authority}, ${vivid}); box-shadow:0 12px 28px -12px rgba(124,58,237,0.55); }
       .dash-outline { display:inline-block; width:100%; padding:11px; border-radius:11px; border:1px solid ${authority}; color:${authority}; background:#fff; text-decoration:none; font-size:14px; font-weight:600; box-sizing:border-box; }
       .dash-outline:hover { background:${lavenderTint}; }
 
@@ -669,6 +652,5 @@ function DashStyles() {
         .dash-bizname { display:none; }
       }
     `}</style>
-    </>
   )
 }

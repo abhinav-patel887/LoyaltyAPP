@@ -8,15 +8,15 @@ export async function POST(req: NextRequest) {
     const { phone, otp, role, businessId, name } = await req.json()
     const cleaned = String(phone).replace(/\D/g, '').slice(-10)
 
-    const session = db.verifyOtp(cleaned, otp, role)
+    const session = await db.verifyOtp(cleaned, otp, role)
     if (!session) {
       return NextResponse.json({ error: 'Invalid or expired OTP' }, { status: 401 })
     }
 
     if (role === 'customer' && businessId) {
-      const customer = db.findOrCreateCustomer(cleaned, businessId, name)
+      const customer = await db.findOrCreateCustomer(cleaned, businessId, name)
       const token = signToken({ customerId: customer.id, phone: cleaned, businessId, role: 'customer' })
-      const business = db.findBusinessById(businessId)
+      const business = await db.findBusinessById(businessId)
       return NextResponse.json({ token, customer, business: business ? toPublicBusiness(business) : null })
     }
 

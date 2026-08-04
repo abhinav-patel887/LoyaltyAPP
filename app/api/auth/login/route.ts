@@ -8,19 +8,14 @@ export async function POST(req: NextRequest) {
     const body = await req.json()
     const identifier = String(body.identifier ?? body.email ?? '').trim()
     const password = body.password
-
     if (!identifier || !password) {
       return NextResponse.json({ error: 'Email / mobile and password are required' }, { status: 400 })
     }
-
-    // Email keeps the @; a phone is reduced to its last 10 digits.
     const lookup = identifier.includes('@') ? identifier : identifier.replace(/\D/g, '').slice(-10)
-    const business = db.findBusinessByEmailOrPhone(lookup)
-
+    const business = await db.findBusinessByEmailOrPhone(lookup)
     if (!business || !verifyPassword(password, business.passwordHash)) {
       return NextResponse.json({ error: 'Invalid email/mobile or password' }, { status: 401 })
     }
-
     const token = signToken({ businessId: business.id, email: business.email, phone: business.phone, role: 'business' })
     return NextResponse.json({ token, business: toPublicBusiness(business) })
   } catch (e) {

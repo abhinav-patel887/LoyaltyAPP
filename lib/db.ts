@@ -1,284 +1,198 @@
-import fs from 'fs'
-import path from 'path'
-import { v4 as uuidv4 } from 'uuid'
+// lib/db.ts — Mongoose-backed data layer (V1)
+// Same method names as before, now async. Returns plain objects with `id`
+// (mapped from _id) so routes/frontend keep working unchanged.
+import { Types } from 'mongoose'
+import { dbConnect } from './mongodb'
+import { Business, Customer, StampRequest, OtpSession, type IPendingBusiness } from './models'
 
-const DB_PATH = path.join(process.cwd(), 'data.json')
+type Doc = Record<string, any>
 
-export interface Business {
-  id: string
-  name: string
-  ownerName: string          // NEW
-  email: string              // NEW — login + OTP target
-  phone: string              // also usable to log in
-  passwordHash: string       // NEW — scrypt "salt:hash"
-  businessType?: string      // NEW — Cafe / Restaurant / ... / custom "Other"
-  emailVerified: boolean     // NEW — true once email OTP passes
-  address?: string
-  city?: string
-  stampGoal: number
-  minAmount: number
-  rewardText: string
-  createdAt: string
-}
-
-export interface Customer {
-  id: string
-  phone: string
-  name?: string
-  businessId: string
-  stamps: number
-  totalVisits: number
-  redeemed: number
-  totalSaved: number
-  createdAt: string
-  lastVisit?: string
-}
-
-export interface StampRequest {
-  id: string
-  businessId: string
-  customerId: string
-  customerPhone: string
-  customerName?: string
-  status: 'pending' | 'approved' | 'rejected'
-  billAmount?: number
-  createdAt: string
-  resolvedAt?: string
-}
-
-/** Signup data held in an OTP session until the email code is verified. */
-export interface PendingBusiness {
-  name: string
-  ownerName: string
-  email: string
-  phone: string
-  passwordHash: string
-  businessType?: string
-}
-
-export interface OtpSession {
-  id: string
-  channel: 'email' | 'whatsapp'
-  phone?: string                 // whatsapp / customer flow
-  email?: string                 // email / business registration
-  otp: string
-  role: 'business' | 'customer'
-  businessId?: string
-  pending?: PendingBusiness       // registration payload (email channel)
-  verified: boolean
-  expiresAt: string
-  createdAt: string
-}
-
-interface DB {
-  businesses: Business[]
-  customers: Customer[]
-  stampRequests: StampRequest[]
-  otpSessions: OtpSession[]
-}
-
-function readDB(): DB {
-  if (!fs.existsSync(DB_PATH)) {
-    const empty: DB = { businesses: [], customers: [], stampRequests: [], otpSessions: [] }
-    fs.writeFileSync(DB_PATH, JSON.stringify(empty, null, 2))
-    return empty
+function ser(doc: any): Doc | null {
+  if (!doc) return null
+  const o: any = typeof doc.toObject === 'function' ? doc.toObject() : { ...doc }
+  o.id = o._id?.toString()
+  delete o._id
+  delete o.__v
+  for (const k of Object.keys(o)) {
+    if (o[k] instanceof Types.ObjectId) o[k] = o[k].toString()
   }
-  return JSON.parse(fs.readFileSync(DB_PATH, 'utf-8'))
+  return o
 }
 
-function writeDB(data: DB) {
-  fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2))
-}
-
+const isId = (v: string) => typeof v === 'string' && Types.ObjectId.isValid(v)
 const normEmail = (e: string) => e.trim().toLowerCase()
+const TEN_MIN = 10 * 60 * 1000
+
+// Capture day-of-week / hour in IST at write time (businesses are in India).
+function istParts(d = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Kolkata', weekday: 'short', hour: 'numeric', hour12: false }).formatToParts(d)
+  const wk = parts.find(p => p.type === 'weekday')?.value || 'Sun'
+  const hourStr = parts.find(p => p.type === 'hour')?.value || '0'
+  const map: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 }
+  let hour = parseInt(hourStr, 10); if (hour === 24) hour = 0
+  return { dayOfWeek: map[wk] ?? 0, hourOfDay: hour }
+}
 
 export const db = {
-  // ── Businesses ─────────────────────────────────────────
-  createBusiness(data: Omit<Business, 'id' | 'createdAt'>): Business {
-    const d = readDB()
-    const b: Business = { ...data, email: normEmail(data.email), id: uuidv4(), createdAt: new Date().toISOString() }
-    d.businesses.push(b)
-    writeDB(d)
-    return b
+  // ── Businesses ──
+  async createBusiness(data: any): Promise<Doc> {
+    await dbConnect()
+    const doc = await Business.create({ ...data, email: normEmail(data.email) })
+    return ser(doc)!
   },
-  findBusinessByPhone(phone: string): Business | undefined {
-    return readDB().businesses.find(b => b.phone === phone)
+  async findBusinessByPhone(phone: string): Promise<Doc | null> {
+    await dbConnect()
+    return ser(await Business.findOne({ phone }).lean())
   },
-  findBusinessByEmail(email: string): Business | undefined {            // NEW
-    const e = normEmail(email)
-    return readDB().businesses.find(b => b.email === e)
+  async findBusinessByEmail(email: string): Promise<Doc | null> {
+    await dbConnect()
+    return ser(await Business.findOne({ email: normEmail(email) }).lean())
   },
-  /** Login lookup: accepts an email OR a phone number. */
-  findBusinessByEmailOrPhone(identifier: string): Business | undefined { // NEW
+  async findBusinessByEmailOrPhone(identifier: string): Promise<Doc | null> {
+    await dbConnect()
     const id = identifier.trim()
-    if (id.includes('@')) return this.findBusinessByEmail(id)
-    return this.findBusinessByPhone(id)
+    if (id.includes('@')) return ser(await Business.findOne({ email: normEmail(id) }).lean())
+    return ser(await Business.findOne({ phone: id }).lean())
   },
-  findBusinessById(id: string): Business | undefined {
-    return readDB().businesses.find(b => b.id === id)
+  async findBusinessById(id: string): Promise<Doc | null> {
+    if (!isId(id)) return null
+    await dbConnect()
+    return ser(await Business.findById(id).lean())
   },
-  updateBusiness(id: string, data: Partial<Business>): Business | undefined {
-    const d = readDB()
-    const idx = d.businesses.findIndex(b => b.id === id)
-    if (idx === -1) return undefined
-    d.businesses[idx] = { ...d.businesses[idx], ...data }
-    writeDB(d)
-    return d.businesses[idx]
-  },
-
-  // ── Customers ──────────────────────────────────────────
-  findOrCreateCustomer(phone: string, businessId: string, name?: string): Customer {
-    const d = readDB()
-    let c = d.customers.find(c => c.phone === phone && c.businessId === businessId)
-    if (!c) {
-      c = { id: uuidv4(), phone, name, businessId, stamps: 0, totalVisits: 0, redeemed: 0, totalSaved: 0, createdAt: new Date().toISOString() }
-      d.customers.push(c)
-      writeDB(d)
-    }
-    return c
-  },
-  findCustomerByPhone(phone: string, businessId: string): Customer | undefined {
-    return readDB().customers.find(c => c.phone === phone && c.businessId === businessId)
-  },
-  findCustomerById(id: string): Customer | undefined {
-    return readDB().customers.find(c => c.id === id)
-  },
-  getBusinessCustomers(businessId: string): Customer[] {
-    return readDB().customers.filter(c => c.businessId === businessId)
-      .sort((a, b) => new Date(b.lastVisit || b.createdAt).getTime() - new Date(a.lastVisit || a.createdAt).getTime())
-  },
-  updateCustomer(id: string, data: Partial<Customer>): Customer | undefined {
-    const d = readDB()
-    const idx = d.customers.findIndex(c => c.id === id)
-    if (idx === -1) return undefined
-    d.customers[idx] = { ...d.customers[idx], ...data }
-    writeDB(d)
-    return d.customers[idx]
+  async updateBusiness(id: string, data: any): Promise<Doc | null> {
+    if (!isId(id)) return null
+    await dbConnect()
+    return ser(await Business.findByIdAndUpdate(id, data, { new: true }).lean())
   },
 
-  // ── Stamp Requests ─────────────────────────────────────
-  createStampRequest(data: Omit<StampRequest, 'id' | 'createdAt'>): StampRequest {
-    const d = readDB()
-    d.stampRequests = d.stampRequests.map(r =>
-      r.customerId === data.customerId && r.status === 'pending'
-        ? { ...r, status: 'rejected' as const, resolvedAt: new Date().toISOString() }
-        : r
+  // ── Customers ──
+  async findOrCreateCustomer(phone: string, businessId: string, name?: string): Promise<Doc> {
+    await dbConnect()
+    const doc = await Customer.findOneAndUpdate(
+      { businessId, phone },
+      { $setOnInsert: { businessId, phone, name, firstVisitAt: new Date() } },
+      { new: true, upsert: true, setDefaultsOnInsert: true }
+    ).lean()
+    return ser(doc)!
+  },
+  async findCustomerByPhone(phone: string, businessId: string): Promise<Doc | null> {
+    await dbConnect()
+    return ser(await Customer.findOne({ phone, businessId }).lean())
+  },
+  async findCustomerById(id: string): Promise<Doc | null> {
+    if (!isId(id)) return null
+    await dbConnect()
+    return ser(await Customer.findById(id).lean())
+  },
+  async getBusinessCustomers(businessId: string): Promise<Doc[]> {
+    await dbConnect()
+    const list = await Customer.find({ businessId }).sort({ lastVisit: -1, createdAt: -1 }).lean()
+    return list.map(c => ser(c)!)
+  },
+  async updateCustomer(id: string, data: any): Promise<Doc | null> {
+    if (!isId(id)) return null
+    await dbConnect()
+    return ser(await Customer.findByIdAndUpdate(id, data, { new: true }).lean())
+  },
+
+  // ── Stamp requests (event table) ──
+  async createStampRequest(data: any): Promise<Doc> {
+    await dbConnect()
+    // Cancel any existing pending request for this customer
+    await StampRequest.updateMany(
+      { customerId: data.customerId, status: 'pending' },
+      { status: 'rejected', resolvedAt: new Date() }
     )
-    const r: StampRequest = { ...data, id: uuidv4(), createdAt: new Date().toISOString() }
-    d.stampRequests.push(r)
-    writeDB(d)
-    return r
+    const { dayOfWeek, hourOfDay } = istParts()
+    const doc = await StampRequest.create({ ...data, dayOfWeek, hourOfDay })
+    return ser(doc)!
   },
-  getPendingRequests(businessId: string): StampRequest[] {
-    return readDB().stampRequests.filter(r => r.businessId === businessId && r.status === 'pending')
-      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
+  async getPendingRequests(businessId: string): Promise<Doc[]> {
+    await dbConnect()
+    const list = await StampRequest.find({ businessId, status: 'pending' }).sort({ createdAt: -1 }).lean()
+    return list.map(r => ser(r)!)
   },
-  resolveStampRequest(id: string, status: 'approved' | 'rejected', billAmount?: number): StampRequest | undefined {
-    const d = readDB()
-    const idx = d.stampRequests.findIndex(r => r.id === id)
-    if (idx === -1) return undefined
-    d.stampRequests[idx] = { ...d.stampRequests[idx], status, billAmount, resolvedAt: new Date().toISOString() }
-    writeDB(d)
-    return d.stampRequests[idx]
+  async resolveStampRequest(id: string, status: 'approved' | 'rejected', billAmount?: number): Promise<Doc | null> {
+    if (!isId(id)) return null
+    await dbConnect()
+    const update: any = { status, resolvedAt: new Date() }
+    if (billAmount !== undefined) update.billAmount = billAmount
+    return ser(await StampRequest.findByIdAndUpdate(id, update, { new: true }).lean())
   },
-  getRecentActivity(businessId: string, limit = 20): StampRequest[] {
-    return readDB().stampRequests
-      .filter(r => r.businessId === businessId && r.status !== 'pending')
-      .sort((a, b) => new Date(b.resolvedAt || b.createdAt).getTime() - new Date(a.resolvedAt || a.createdAt).getTime())
-      .slice(0, limit)
+  async getRecentActivity(businessId: string, limit = 20): Promise<Doc[]> {
+    await dbConnect()
+    const list = await StampRequest.find({ businessId, status: { $ne: 'pending' } })
+      .sort({ resolvedAt: -1, createdAt: -1 }).limit(limit).lean()
+    return list.map(r => ser(r)!)
   },
-  findPendingRequest(customerId: string): StampRequest | undefined {
-    return readDB().stampRequests.find(r => r.customerId === customerId && r.status === 'pending')
+  async findPendingRequest(customerId: string): Promise<Doc | null> {
+    await dbConnect()
+    return ser(await StampRequest.findOne({ customerId, status: 'pending' }).lean())
   },
-  getCustomerHistory(customerId: string, limit = 30): StampRequest[] {
-    return readDB().stampRequests
-      .filter(r => r.customerId === customerId && r.status !== 'pending')
-      .sort((a, b) => new Date(b.resolvedAt || b.createdAt).getTime() - new Date(a.resolvedAt || a.createdAt).getTime())
-      .slice(0, limit)
+  async getCustomerHistory(customerId: string, limit = 30): Promise<Doc[]> {
+    await dbConnect()
+    const list = await StampRequest.find({ customerId, status: { $ne: 'pending' } })
+      .sort({ resolvedAt: -1, createdAt: -1 }).limit(limit).lean()
+    return list.map(r => ser(r)!)
   },
-  getCustomerAllBusinesses(phone: string): Array<Customer & { business: Business | undefined }> {
-    const d = readDB()
-    return d.customers
-      .filter(c => c.phone === phone)
-      .map(c => ({ ...c, business: d.businesses.find(b => b.id === c.businessId) }))
-      .sort((a, b) => new Date(b.lastVisit || b.createdAt).getTime() - new Date(a.lastVisit || a.createdAt).getTime())
+  async getCustomerAllBusinesses(phone: string): Promise<Doc[]> {
+    await dbConnect()
+    const customers = await Customer.find({ phone }).sort({ lastVisit: -1, createdAt: -1 }).lean()
+    const bizIds = customers.map(c => c.businessId)
+    const bizList = await Business.find({ _id: { $in: bizIds } }).lean()
+    const bizMap = new Map(bizList.map(b => [String(b._id), ser(b)]))
+    return customers.map(c => ({ ...ser(c)!, business: bizMap.get(String(c.businessId)) || undefined }))
   },
-  getTotalSaved(customerId: string): number {
-    const d = readDB()
-    const customer = d.customers.find(c => c.id === customerId)
-    return customer?.totalSaved || 0
+  async getTotalSaved(customerId: string): Promise<number> {
+    await dbConnect()
+    const c = await Customer.findById(customerId).lean()
+    return (c as any)?.totalSaved || 0
   },
 
-  // ── OTP: WhatsApp / customer (unchanged behaviour) ─────
-  createOtp(phone: string, role: 'business' | 'customer', businessId?: string): OtpSession {
-    const d = readDB()
-    d.otpSessions = d.otpSessions.filter(o => !(o.channel === 'whatsapp' && o.phone === phone && o.role === role))
+  // ── OTP: WhatsApp (customer) ──
+  async createOtp(phone: string, role: 'business' | 'customer', businessId?: string): Promise<Doc> {
+    await dbConnect()
+    await OtpSession.deleteMany({ channel: 'whatsapp', phone, role })
     const otp = Math.floor(100000 + Math.random() * 900000).toString()
-    const session: OtpSession = {
-      id: uuidv4(), channel: 'whatsapp', phone, otp, role, businessId,
-      verified: false, expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(), createdAt: new Date().toISOString(),
-    }
-    d.otpSessions.push(session)
-    writeDB(d)
-    return session
+    const doc = await OtpSession.create({
+      channel: 'whatsapp', phone, otp, role,
+      businessId: businessId && isId(businessId) ? businessId : undefined,
+      expiresAt: new Date(Date.now() + TEN_MIN),
+    })
+    return ser(doc)!
   },
-  verifyOtp(phone: string, otp: string, role: 'business' | 'customer'): OtpSession | null {
-    const d = readDB()
-    const s = d.otpSessions.find(o => o.channel === 'whatsapp' && o.phone === phone && o.otp === otp && o.role === role && !o.verified && new Date(o.expiresAt) > new Date())
-    if (!s) return null
-    const idx = d.otpSessions.findIndex(o => o.id === s.id)
-    d.otpSessions[idx].verified = true
-    writeDB(d)
-    return s
+  async verifyOtp(phone: string, otp: string, role: 'business' | 'customer'): Promise<Doc | null> {
+    await dbConnect()
+    return ser(await OtpSession.findOneAndUpdate(
+      { channel: 'whatsapp', phone, otp, role, verified: false, expiresAt: { $gt: new Date() } },
+      { verified: true }, { new: true }
+    ).lean())
   },
 
-  // ── OTP: Email / business registration (NEW) ───────────
-  createEmailOtp(email: string, pending: PendingBusiness, role: 'business' | 'customer' = 'business'): OtpSession {
-    const d = readDB()
-    const e = normEmail(email)
-    d.otpSessions = d.otpSessions.filter(o => !(o.channel === 'email' && o.email === e && o.role === role))
+  // ── OTP: Email (business registration) ──
+  async createEmailOtp(email: string, pending: IPendingBusiness, role: 'business' | 'customer' = 'business'): Promise<Doc> {
+    await dbConnect()
+    const mail = normEmail(email)
+    await OtpSession.deleteMany({ channel: 'email', email: mail, role })
     const otp = Math.floor(100000 + Math.random() * 900000).toString()
-    const session: OtpSession = {
-      id: uuidv4(), channel: 'email', email: e, otp, role, pending,
-      verified: false, expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(), createdAt: new Date().toISOString(),
-    }
-    d.otpSessions.push(session)
-    writeDB(d)
-    return session
+    const doc = await OtpSession.create({
+      channel: 'email', email: mail, otp, role, pending,
+      expiresAt: new Date(Date.now() + TEN_MIN),
+    })
+    return ser(doc)!
   },
-  verifyEmailOtp(email: string, otp: string, role: 'business' | 'customer' = 'business'): OtpSession | null {
-    const d = readDB()
-    const e = normEmail(email)
-    const s = d.otpSessions.find(o => o.channel === 'email' && o.email === e && o.otp === otp && o.role === role && !o.verified && new Date(o.expiresAt) > new Date())
-    if (!s) return null
-    const idx = d.otpSessions.findIndex(o => o.id === s.id)
-    d.otpSessions[idx].verified = true
-    writeDB(d)
-    return s   // caller reads s.pending to create the business
-  },
-
-  // ── Stats ──────────────────────────────────────────────
-  getBusinessStats(businessId: string) {
-    const d = readDB()
-    const customers = d.customers.filter(c => c.businessId === businessId)
-    const today = new Date().toDateString()
-    const todayScans = d.stampRequests.filter(r =>
-      r.businessId === businessId && r.status === 'approved' &&
-      new Date(r.resolvedAt || '').toDateString() === today
-    ).length
-    const totalRewards = customers.reduce((sum, c) => sum + c.redeemed, 0)
-    const returning = customers.filter(c => c.totalVisits > 1).length
-    return {
-      totalCustomers: customers.length,
-      todayScans,
-      totalRewards,
-      returningRate: customers.length > 0 ? Math.round((returning / customers.length) * 100) : 0,
-    }
+  async verifyEmailOtp(email: string, otp: string, role: 'business' | 'customer' = 'business'): Promise<Doc | null> {
+    await dbConnect()
+    return ser(await OtpSession.findOneAndUpdate(
+      { channel: 'email', email: normEmail(email), otp, role, verified: false, expiresAt: { $gt: new Date() } },
+      { verified: true }, { new: true }
+    ).lean())
   },
 }
 
-/** Strip sensitive fields before sending a Business to any client. */
-export function toPublicBusiness(b: Business): Omit<Business, 'passwordHash'> {
+/** Strip the password hash before sending a business to any client. */
+export function toPublicBusiness(b: any) {
+  if (!b) return b
   const { passwordHash: _omit, ...rest } = b
   return rest
 }

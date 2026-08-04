@@ -30,7 +30,7 @@ const C = {
 
 const BODY_MUTED = "rgba(46,16,101,0.68)"; // Midnight Purple, softened for body copy
 
-const LOGO_SRC = "logo.png";
+const LOGO_SRC = '/Logooo.png';
 const MOCKUP_SRC = "mockup.png";
 
 export default function Hero() {
