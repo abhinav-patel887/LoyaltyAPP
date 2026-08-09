@@ -2,7 +2,6 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useParams } from 'next/navigation'
 import type { Business, Customer, StampRequest } from '@/lib/types'
-import { Bold } from 'lucide-react'
 
 /**
  * Orbitly — Customer Scan / Stamp Card (mobile-only)
@@ -17,6 +16,18 @@ import { Bold } from 'lucide-react'
  *
  * Color palette matches the owner dashboard (app/dashboard/page.tsx) so the
  * brand looks identical across both surfaces.
+ *
+ * IMPORTANT: every sub-component below is declared at MODULE scope (outside
+ * ScanPage). Previously several of them (Frame, BrandHeader, GradButton,
+ * ErrorText, Badge, EmptyState, BottomNav, OrbitMark, RegisterStyles) were
+ * declared *inside* ScanPage's function body. That meant React saw a brand
+ * new function identity for each of them on every re-render (e.g. every
+ * keystroke in the phone input), which forced React to unmount + remount
+ * the underlying DOM nodes instead of just updating them. Since `.orb-rise`
+ * replays a CSS mount animation, that remount is exactly what caused the
+ * business logo/name to visibly "jump" on every keystroke. Keeping these
+ * at module scope gives them a stable identity across renders, so React
+ * updates them in place and the animation only plays once, on real mount.
  */
 
 const colors = {
@@ -181,51 +192,10 @@ export default function ScanPage() {
   const totalSaved = data?.totalSaved ?? 0
   const displayBiz = business || earlyBiz
 
-  /* ───────────────────────── Shared shells ───────────────────────── */
-
-  function Frame({ children }: { children: React.ReactNode }) {
-    return (
-      <div style={{ minHeight: '100vh', width: '100%', maxWidth: 430, margin: '0 auto', background: `linear-gradient(180deg, ${colors.white}, ${colors.lavenderWhite})`, fontFamily: fontBody }}>
-        <RegisterStyles />
-        {children}
-      </div>
-    )
-  }
-
-  /**
-   * Title-card lockup: small Orbitly wordmark, a muted "presents" eyebrow,
-   * then the host business as the actual hero. Used once, on first entry —
-   * the same beat a streaming or ticketing app uses before handing the
-   * screen over to the actual show/venue.
-   */
-  function BrandHeader() {
-    return (
-      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
-          {!logoError ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={LOGO_SRC}
-              alt="Orbitly"
-              style={{ height: 40, width: 40, borderRadius: 6, objectFit: 'cover', display: 'block' }}
-              onError={() => setLogoError(true)}
-            />
-          ) : (
-            <OrbitMark size={24} />
-          )}
-          <span style={{ fontFamily: fontDisplay, fontSize: 15, fontWeight: 700, letterSpacing: '-0.01em', color: colors.midnight }}>Orbitly</span>
-        </div>
-        <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.18em', textTransform: 'uppercase', color: colors.soft, marginTop: 5 }}>
-          presents
-        </span>
-      </div>
-    )
-  }
-
   if (isDemo) return (
     <Frame>
       <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '32px 22px' }}>
-        <BrandHeader />
+        <BrandHeader logoError={logoError} setLogoError={setLogoError} />
         <div style={{ background: colors.white, borderRadius: 20, padding: '36px 24px', textAlign: 'center', boxShadow: '0 30px 70px -36px rgba(76,29,149,0.32)', marginTop: 26 }}>
           <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 52, height: 52, borderRadius: '50%', background: iconTint, marginBottom: 14 }}>
             <OrbitMark size={26} />
@@ -241,7 +211,7 @@ export default function ScanPage() {
   if (!entered) return (
     <Frame>
       <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', justifyContent: 'center', padding: '32px 22px' }}>
-        <BrandHeader />
+        <BrandHeader logoError={logoError} setLogoError={setLogoError} />
 
         {displayBiz && (
           <div className="orb-rise" style={{ textAlign: 'center', margin: '18px 0 4px' }}>
@@ -346,12 +316,11 @@ export default function ScanPage() {
         {activeTab === 'stamps' && (
           <div className="orb-rise">
             <div style={{ display: 'flex', alignItems: 'center', gap: 20, marginBottom: 28 }}>
-             
               <div style={{ minWidth: 0 }}>
                 <p style={{ fontFamily: fontDisplay, fontSize: 25, fontWeight: 800, color: colors.midnight, margin: '10px 0 0', letterSpacing: '-0.02em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {business?.name || 'Your card'}
                 </p>
-                <p style={{ fontSize: 14,fontWeight:700,color: bodyMuted, margin: '10px 0 0', letterSpacing: '0.02em' }}>
+                <p style={{ fontSize: 14, fontWeight: 700, color: bodyMuted, margin: '10px 0 0', letterSpacing: '0.02em' }}>
                    Buy ₹{business?.minAmount ?? 0} or more  <br /> <span style={{ marginTop: 5, display: 'inline-block' }}> to get a stamp</span>
                 </p>
               </div>
@@ -364,7 +333,7 @@ export default function ScanPage() {
                   const isPending = !filled && pending && i === stamps
                   return (
                     <div key={i} className={filled && newStamp && i === stamps - 1 ? 'orb-stamp-pop' : ''} style={{
-                      width:60, height:60 ,marginBottom:8, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
+                      width: 60, height: 60, marginBottom: 8, borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
                       background: filled ? `linear-gradient(135deg, ${colors.vivid}, ${colors.iconDark})` : isPending ? amberBg : 'transparent',
                       border: filled ? 'none' : isPending ? `1.5px dashed ${amber}` : `1.5px dashed ${colors.lavender}`,
                     }}>
@@ -384,7 +353,7 @@ export default function ScanPage() {
               </div>
             </div>
 
-            <div style={{ borderRadius: 16, padding: '14px 16px', marginTop:20,marginBottom: 20, display: 'flex', alignItems: 'center', gap: 13, background: colors.white, border: `1px solid ${colors.lightLavender}` }}>
+            <div style={{ borderRadius: 16, padding: '14px 16px', marginTop: 20, marginBottom: 20, display: 'flex', alignItems: 'center', gap: 13, background: colors.white, border: `1px solid ${colors.lightLavender}` }}>
               <span style={{ width: 40, height: 40, borderRadius: 11, background: iconTint, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, color: colors.authority }}>
                 <GiftIcon size={19} />
               </span>
@@ -402,10 +371,10 @@ export default function ScanPage() {
             </div>
 
             {!hasReward && !pending && (
-              <GradButton  onClick={requestStamp} loading={requesting} loadingText="Requesting…">Request stamp →</GradButton>
+              <GradButton onClick={requestStamp} loading={requesting} loadingText="Requesting…">Request stamp →</GradButton>
             )}
             {hasReward && (
-              <div style={{ textAlign: 'center',marginTop:10, fontSize: 12.5, fontWeight: 700, color: green, margin: '2px 0' }}>Reward unlocked</div>
+              <div style={{ textAlign: 'center', marginTop: 10, fontSize: 12.5, fontWeight: 700, color: green, margin: '2px 0' }}>Reward unlocked</div>
             )}
             {error && <ErrorText center>{error}</ErrorText>}
             <p style={{ fontSize: 12, color: bodyMuted, textAlign: 'center', lineHeight: 1.6, marginTop: 14 }}>
@@ -496,7 +465,46 @@ export default function ScanPage() {
   )
 }
 
-/* ───────────────────────── Shared bits ───────────────────────── */
+/* ───────────────────────── Shared bits (module scope — stable identity across renders) ───────────────────────── */
+
+function Frame({ children }: { children: React.ReactNode }) {
+  return (
+    <div style={{ minHeight: '100vh', width: '100%', maxWidth: 430, margin: '0 auto', background: `linear-gradient(180deg, ${colors.white}, ${colors.lavenderWhite})`, fontFamily: fontBody }}>
+      <RegisterStyles />
+      {children}
+    </div>
+  )
+}
+
+/**
+ * Title-card lockup: small Orbitly wordmark, a muted "presents" eyebrow,
+ * then the host business as the actual hero. Used once, on first entry —
+ * the same beat a streaming or ticketing app uses before handing the
+ * screen over to the actual show/venue.
+ */
+function BrandHeader({ logoError, setLogoError }: { logoError: boolean; setLogoError: (v: boolean) => void }) {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+        {!logoError ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={LOGO_SRC}
+            alt="Orbitly"
+            style={{ height: 40, width: 40, borderRadius: 6, objectFit: 'cover', display: 'block' }}
+            onError={() => setLogoError(true)}
+          />
+        ) : (
+          <OrbitMark size={24} />
+        )}
+        <span style={{ fontFamily: fontDisplay, fontSize: 15, fontWeight: 700, letterSpacing: '-0.01em', color: colors.midnight }}>Orbitly</span>
+      </div>
+      <span style={{ fontSize: 10, fontWeight: 600, letterSpacing: '0.18em', textTransform: 'uppercase', color: colors.soft, marginTop: 5 }}>
+        presents
+      </span>
+    </div>
+  )
+}
 
 function GradButton({ onClick, loading, loadingText, children }: { onClick: () => void; loading: boolean; loadingText: string; children: React.ReactNode }) {
   return (
@@ -539,15 +547,16 @@ function EmptyState({ icon, title, body }: { icon: React.ReactNode; title: strin
 function BottomNav({ active, onChange }: { active: Tab; onChange: (t: Tab) => void }) {
   const items: { key: Tab; label: string; icon: React.ReactNode }[] = [
     { key: 'history', label: 'History', icon: <ClockIcon /> },
-    { key: 'stamps', label: 'My Stamps', icon: <img
-      src={LOGO_SRC}
-      alt="Orbitly"
-      style={{
-        height: 40,
-        width: 40,
-        display: 'block'
-      }}
-    /> },
+    {
+      key: 'stamps', label: 'My Stamps', icon: (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={LOGO_SRC}
+          alt="Orbitly"
+          style={{ height: 40, width: 40, display: 'block' }}
+        />
+      ),
+    },
     { key: 'clubs', label: 'My Clubs', icon: <StoreIcon /> },
   ]
   return (
