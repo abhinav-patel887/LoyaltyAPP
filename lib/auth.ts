@@ -20,7 +20,8 @@ export interface CustomerToken {
 export type AuthToken = BusinessToken | CustomerToken
 
 export function signToken(payload: AuthToken): string {
-  return jwt.sign(payload, SECRET, { expiresIn: '30d' })
+  const expiresIn = (process.env.JWT_EXPIRES_IN || '30d') as any
+  return jwt.sign(payload, SECRET, { expiresIn })
 }
 
 export function verifyToken(token: string): AuthToken | null {

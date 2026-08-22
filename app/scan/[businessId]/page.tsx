@@ -97,6 +97,9 @@ export default function ScanPage() {
   const [requesting, setRequesting] = useState(false)
   const [newStamp, setNewStamp] = useState(false)
   const [activeTab, setActiveTab] = useState<Tab>('stamps')
+  const [justUnlocked, setJustUnlocked] = useState(false)
+  const [redeeming, setRedeeming] = useState(false)
+  const [redeemed, setRedeemed] = useState(false)
 
   // ── Logo (falls back to the OrbitMark icon if the image fails to load) ──
   const [logoError, setLogoError] = useState(false)
@@ -117,7 +120,7 @@ export default function ScanPage() {
     setData(d)
   }, [])
 
-  // Poll while a stamp request is pending
+  // Poll while a stamp OR redeem request is pending
   useEffect(() => {
     if (!entered || !data?.pending || !token) return
     const iv = setInterval(async () => {
@@ -125,14 +128,23 @@ export default function ScanPage() {
       if (!res.ok) return
       const d = await res.json()
       const prevStamps = data?.customer?.stamps ?? 0
+      const prevRedeemed = data?.customer?.redeemed ?? 0
       if (d.customer.stamps > prevStamps) {
         setNewStamp(true)
         setTimeout(() => setNewStamp(false), 2000)
       }
+      // The pending request we were watching just resolved. If it was a
+      // redemption and it went through (redeemed count went up), show the
+      // confirmation. If it was rejected, redeemed stays flat — say nothing,
+      // the reward card will just quietly return to its unlocked/locked state.
+      if (data?.pending?.type === 'redeem' && !d.pending && d.customer.redeemed > prevRedeemed) {
+        setRedeemed(true)
+        setTimeout(() => setRedeemed(false), 2500)
+      }
       setData(d)
     }, 3000)
     return () => clearInterval(iv)
-  }, [entered, data?.pending, token, data?.customer?.stamps])
+  }, [entered, data?.pending, token, data?.customer?.stamps, data?.customer?.redeemed])
 
   // ── Single-screen entry: mobile (+ name if new) ──
   async function handleContinue() {
@@ -182,15 +194,44 @@ export default function ScanPage() {
     finally { setRequesting(false) }
   }
 
+  // Creates a pending redemption request — POST /api/redeem — same
+  // pending → approved/rejected lifecycle as requestStamp() above. The
+  // "✓ Reward redeemed" confirmation fires later, from the polling effect,
+  // once the business actually approves it.
+  async function redeemReward() {
+    if (!token || redeeming) return
+    setRedeeming(true)
+    setError('')
+    try {
+      const res = await fetch('/api/redeem', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({}),
+      })
+      const d = await res.json()
+      if (!res.ok) throw new Error(d.error || 'Could not request redemption')
+      await fetchCard(token)
+    } catch (e: unknown) { setError(e instanceof Error ? e.message : 'Failed') }
+    finally { setRedeeming(false) }
+  }
+
   const customer = data?.customer
   const business = data?.business
   const stamps = customer?.stamps ?? 0
   const goal = business?.stampGoal ?? 3
   const hasReward = stamps >= goal
   const pending = data?.pending ?? null
+  const pendingIsRedeem = pending?.type === 'redeem'
   const isDemo = businessId === 'demo'
   const totalSaved = data?.totalSaved ?? 0
   const displayBiz = business || earlyBiz
+
+  // Plays the lock-opening animation once, right when the last stamp lands.
+  useEffect(() => {
+    if (!hasReward) return
+    setJustUnlocked(true)
+    const t = setTimeout(() => setJustUnlocked(false), 1100)
+    return () => clearTimeout(t)
+  }, [hasReward])
 
   if (isDemo) return (
     <Frame>
@@ -353,17 +394,31 @@ export default function ScanPage() {
               </div>
             </div>
 
-            <div style={{ borderRadius: 16, padding: '14px 16px', marginTop: 20, marginBottom: 20, display: 'flex', alignItems: 'center', gap: 13, background: colors.white, border: `1px solid ${colors.lightLavender}` }}>
-              <span style={{ width: 40, height: 40, borderRadius: 11, background: iconTint, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, color: colors.authority }}>
-                <GiftIcon size={19} />
+            <div style={{
+              position: 'relative', borderRadius: 16, padding: '14px 16px', marginTop: 20, marginBottom: 20,
+              display: 'flex', alignItems: 'center', gap: 13, background: colors.white,
+              border: hasReward ? `1px solid ${green}` : `1px solid ${colors.lightLavender}`,
+              opacity: hasReward ? 1 : 0.62, transition: 'opacity .4s ease, border-color .4s ease',
+            }}>
+              {justUnlocked && <span className="orb-unlock-glow" style={{ position: 'absolute', inset: 0, borderRadius: 16, pointerEvents: 'none' }} />}
+              <span className={justUnlocked ? 'orb-unlock-pop' : ''} style={{
+                width: 40, height: 40, borderRadius: 11, flexShrink: 0,
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+                background: hasReward ? 'rgba(22,163,74,0.12)' : iconTint,
+                color: hasReward ? green : colors.authority, transition: 'background .4s ease, color .4s ease',
+              }}>
+                <LockIcon size={19} unlocked={hasReward} />
               </span>
               <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: colors.vivid, marginBottom: 2 }}>Reward</div>
+                <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: hasReward ? green : colors.vivid, marginBottom: 2 }}>
+                  {hasReward ? 'Reward unlocked' : 'Reward'}
+                </div>
                 <div style={{ fontFamily: fontDisplay, fontSize: 15, fontWeight: 700, color: colors.midnight, lineHeight: 1.3 }}>
                   {business?.rewardText || 'Loyalty reward'}
                 </div>
                 <div style={{ fontSize: 12, color: bodyMuted, marginTop: 2 }}>
-                  {hasReward ? 'Ready — show this screen to the cashier'
+                  {pendingIsRedeem ? 'Redemption requested — waiting for the cashier'
+                    : hasReward ? 'Ready — tap below to request redemption'
                     : pending ? 'Waiting for the cashier to confirm your purchase'
                     : `on your ${goal}${goal === 1 ? 'st' : goal === 2 ? 'nd' : goal === 3 ? 'rd' : 'th'} stamp`}
                 </div>
@@ -373,8 +428,27 @@ export default function ScanPage() {
             {!hasReward && !pending && (
               <GradButton onClick={requestStamp} loading={requesting} loadingText="Requesting…">Request stamp →</GradButton>
             )}
-            {hasReward && (
-              <div style={{ textAlign: 'center', marginTop: 10, fontSize: 12.5, fontWeight: 700, color: green, margin: '2px 0' }}>Reward unlocked</div>
+            {hasReward && !redeemed && !pendingIsRedeem && (
+              <RedeemButton onClick={redeemReward} loading={redeeming} />
+            )}
+            {pendingIsRedeem && (
+              <div className="orb-rise" style={{
+                marginTop: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10,
+                padding: '14px', borderRadius: 14, background: amberBg, color: amber,
+                fontFamily: fontDisplay, fontSize: 14.5, fontWeight: 700,
+              }}>
+                <span className="orb-spin" style={{ width: 14, height: 14, borderRadius: '50%', border: '2px solid rgba(180,83,9,0.25)', borderTopColor: amber, display: 'inline-block' }} />
+                Waiting for the cashier
+              </div>
+            )}
+            {redeemed && (
+              <div className="orb-rise" style={{
+                marginTop: 20, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+                padding: '14px', borderRadius: 14, background: 'rgba(22,163,74,0.10)', color: green,
+                fontFamily: fontDisplay, fontSize: 15, fontWeight: 700,
+              }}>
+                ✓ Reward redeemed
+              </div>
             )}
             {error && <ErrorText center>{error}</ErrorText>}
             <p style={{ fontSize: 12, color: bodyMuted, textAlign: 'center', lineHeight: 1.6, marginTop: 14 }}>
@@ -521,6 +595,22 @@ function GradButton({ onClick, loading, loadingText, children }: { onClick: () =
   )
 }
 
+/** Green "Redeem reward" CTA — visually distinct from the violet GradButton so it reads as the payoff moment. */
+function RedeemButton({ onClick, loading }: { onClick: () => void; loading: boolean }) {
+  return (
+    <button onClick={onClick} disabled={loading} className="orb-grad-btn" style={{
+      marginTop: 20, width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
+      padding: '14px', borderRadius: 14, border: 'none', cursor: loading ? 'not-allowed' : 'pointer',
+      fontFamily: fontDisplay, fontSize: 15.5, fontWeight: 700, color: colors.white,
+      background: `linear-gradient(120deg, #15803D, ${green} 60%, #4ADE80)`,
+      boxShadow: '0 14px 34px -14px rgba(22,163,74,0.55)', opacity: loading ? 0.75 : 1,
+    }}>
+      {loading && <span className="orb-spin" style={{ width: 15, height: 15, borderRadius: '50%', border: '2px solid rgba(255,255,255,0.4)', borderTopColor: '#fff', display: 'inline-block' }} />}
+      {loading ? 'Redeeming…' : 'Redeem reward →'}
+    </button>
+  )
+}
+
 function ErrorText({ children, center }: { children: React.ReactNode; center?: boolean }) {
   return <p style={{ color: danger, fontSize: 13, marginTop: 10, textAlign: center ? 'center' : 'left', fontWeight: 500 }}>{children}</p>
 }
@@ -613,6 +703,28 @@ function GiftIcon({ size = 20, color = 'currentColor' }: { size?: number; color?
     </svg>
   )
 }
+/**
+ * Padlock mark for the reward card. `unlocked` swings the shackle open —
+ * paired with the `.orb-unlock-pop` / `.orb-unlock-glow` classes (applied
+ * by the caller) for the "click, pop, glow" moment when the last stamp lands.
+ */
+function LockIcon({ size = 20, unlocked = false }: { size?: number; unlocked?: boolean }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <rect x="5" y="11" width="14" height="9" rx="2.2" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
+      <circle cx="12" cy="15.5" r="1.4" fill="currentColor" />
+      {unlocked ? (
+        <path
+          d="M8.5 11V7a3.5 3.5 0 0 1 6.7-1.4"
+          stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"
+          style={{ transformOrigin: '8.5px 11px', transition: 'transform .5s cubic-bezier(.34,1.56,.64,1)' }}
+        />
+      ) : (
+        <path d="M8.5 11V7a3.5 3.5 0 0 1 7 0v4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+      )}
+    </svg>
+  )
+}
 function OrbitMark({ size = 30, stroke = colors.white, fill = colors.white }: { size?: number; stroke?: string; fill?: string }) {
   return (
     <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: size, height: size, borderRadius: '50%', background: fill === 'none' ? 'transparent' : `linear-gradient(135deg, ${colors.iconDark}, ${colors.vivid})` }}>
@@ -631,6 +743,10 @@ function RegisterStyles() {
       .orb-rise { animation: orbRise .45s cubic-bezier(.22,1,.36,1); }
       @keyframes orbStampPop { 0% { transform:scale(0.6); } 60% { transform:scale(1.12); } 100% { transform:scale(1); } }
       .orb-stamp-pop { animation: orbStampPop .5s ease; }
+      @keyframes orbUnlockPop { 0% { transform:scale(0.8) rotate(-8deg); } 45% { transform:scale(1.18) rotate(6deg); } 70% { transform:scale(0.96) rotate(-2deg); } 100% { transform:scale(1) rotate(0); } }
+      .orb-unlock-pop { animation: orbUnlockPop .6s cubic-bezier(.34,1.56,.64,1); }
+      @keyframes orbUnlockGlow { 0% { box-shadow:0 0 0 0 rgba(22,163,74,0.45); opacity:1; } 100% { box-shadow:0 0 0 22px rgba(22,163,74,0); opacity:0; } }
+      .orb-unlock-glow { animation: orbUnlockGlow .9s ease-out; }
       @keyframes orbSpin { to { transform: rotate(360deg); } }
       .orb-spin { animation: orbSpin .7s linear infinite; }
       .orb-field { transition: border-color .15s ease, box-shadow .15s ease; }

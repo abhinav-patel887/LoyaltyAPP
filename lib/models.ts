@@ -82,9 +82,17 @@ const CustomerSchema = new Schema<ICustomer>(
 CustomerSchema.index({ businessId: 1, phone: 1 }, { unique: true })
 
 /* ────────────────────────── StampRequest ────────────────────────────
-   THE event table — every scan creates one row. Source of truth for
-   nearly every metric. dayOfWeek/hourOfDay/billAmount captured at write
-   time so V2/V3 time + revenue charts work without backfilling. */
+   THE event table — every scan (and every redeem request) creates one row.
+   Source of truth for nearly every metric. dayOfWeek/hourOfDay/billAmount
+   captured at write time so V2/V3 time + revenue charts work without
+   backfilling.
+
+   `type` distinguishes two different customer actions that share this same
+   pending → approved/rejected lifecycle:
+     - 'stamp'  (default, back-compat with every existing document): a scan
+       requesting a stamp for a purchase. Resolved with `billAmount`.
+     - 'redeem': a request to redeem the unlocked reward. Resolved with
+       `savedAmount` once the business approves it. */
 export interface IStampRequest {
   _id: Types.ObjectId
   businessId: Types.ObjectId
@@ -92,7 +100,9 @@ export interface IStampRequest {
   customerPhone: string
   customerName?: string
   status: 'pending' | 'approved' | 'rejected'
+  type: 'stamp' | 'redeem'
   billAmount?: number
+  savedAmount?: number
   dayOfWeek: number   // 0=Sun … 6=Sat
   hourOfDay: number   // 0 … 23
   createdAt: Date
@@ -107,7 +117,9 @@ const StampRequestSchema = new Schema<IStampRequest>(
     customerPhone: { type: String, required: true },
     customerName: String,
     status: { type: String, enum: ['pending', 'approved', 'rejected'], default: 'pending' },
+    type: { type: String, enum: ['stamp', 'redeem'], default: 'stamp' },
     billAmount: Number,
+    savedAmount: Number,
     dayOfWeek: { type: Number, min: 0, max: 6 },
     hourOfDay: { type: Number, min: 0, max: 23 },
     resolvedAt: Date,
@@ -163,8 +175,37 @@ OtpSessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 }) // auto-purg
 OtpSessionSchema.index({ channel: 1, email: 1, role: 1 })
 OtpSessionSchema.index({ channel: 1, phone: 1, role: 1 })
 
+/* ────────────────────────────── DemoRequest ──────────────────────────
+   Demo booking requests from business owners interested in a demo. */
+export interface IDemoRequest {
+  _id: Types.ObjectId
+  businessName: string
+  ownerName: string
+  mobile: string
+  status: 'new' | 'contacted' | 'demo_booked' | 'closed'
+  notes: string
+  createdAt: Date
+  contactedAt?: Date
+  updatedAt: Date
+}
+
+const DemoRequestSchema = new Schema<IDemoRequest>(
+  {
+    businessName: { type: String, required: true, trim: true },
+    ownerName: { type: String, required: true, trim: true },
+    mobile: { type: String, required: true },
+    status: { type: String, enum: ['new', 'contacted', 'demo_booked', 'closed'], default: 'new' },
+    notes: { type: String, default: '' },
+    contactedAt: Date,
+  },
+  { timestamps: true }
+)
+DemoRequestSchema.index({ status: 1, createdAt: -1 })
+DemoRequestSchema.index({ mobile: 1 }, { unique: true })
+
 /* Model guards prevent "OverwriteModelError" during dev hot-reload / serverless reuse */
 export const Business: Model<IBusiness> = models.Business || model<IBusiness>('Business', BusinessSchema)
 export const Customer: Model<ICustomer> = models.Customer || model<ICustomer>('Customer', CustomerSchema)
 export const StampRequest: Model<IStampRequest> = models.StampRequest || model<IStampRequest>('StampRequest', StampRequestSchema)
 export const OtpSession: Model<IOtpSession> = models.OtpSession || model<IOtpSession>('OtpSession', OtpSessionSchema)
+export const DemoRequest: Model<IDemoRequest> = models.DemoRequest || model<IDemoRequest>('DemoRequest', DemoRequestSchema)

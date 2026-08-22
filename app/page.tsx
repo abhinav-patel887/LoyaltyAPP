@@ -40,12 +40,13 @@ const iconTint = 'rgba(124,58,237,0.10)'
 const fontDisplay = "'Sora', system-ui, sans-serif"
 const fontBody = "'Plus Jakarta Sans', system-ui, sans-serif"
 
-const routes = { home: '/', login: '/login', register:'/register', demo: '/scan/demo' } as const
+const routes = { home: '/', login: '/login', register:'/register', demo: '/demo', customer: '/customer-preview' } as const
 const navLinks: ReadonlyArray<{ label: string; href: string }> = [
   { label: 'Product', href: '#product' },
   { label: 'How It Works', href: '#how-it-works' },
   { label: 'For Businesses', href: '#for-businesses' },
   { label: 'Pricing', href: '#pricing' },
+  { label: 'Book a Demo', href: '/demo' },
 ]
 
 const steps: ReadonlyArray<{ Icon: LucideIcon; title: string; body: string }> = [
@@ -147,9 +148,9 @@ export default function Home() {
               {link.label}
             </Link>
           ))}
-          <button type="button" className="orb-nav-link" style={{ ...navLinkStyle, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
+          {/* <button type="button" className="orb-nav-link" style={{ ...navLinkStyle, background: 'none', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 4 }}>
             Resources <ChevronDown size={16} strokeWidth={2.2} />
-          </button>
+          </button> */}
         </nav>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
@@ -197,7 +198,7 @@ export default function Home() {
               <ArrowRight size={19} strokeWidth={2.4} />
             </Link>
 
-            <Link href={routes.demo} className="orb-demo" style={{ display: 'inline-flex', alignItems: 'center', gap: 10, borderRadius: 12, padding: '16px 28px', fontSize: 16, fontWeight: 600, color: '#fff', background: colors.authority, textDecoration: 'none' }}
+            <Link href={routes.customer} className="orb-demo" style={{ display: 'inline-flex', alignItems: 'center', gap: 10, borderRadius: 12, padding: '16px 28px', fontSize: 16, fontWeight: 600, color: '#fff', background: colors.authority, textDecoration: 'none' }}
             >
               <span style={{ fontSize: 16, fontWeight: 600, }}>See customer view</span>
             </Link>

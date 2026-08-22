@@ -66,8 +66,23 @@ export default function Login() {
   const [remember, setRemember] = useState(true)
   const [loading, setLoading] = useState(false)
   const [formError, setFormError] = useState('')
+  // true while we check for an existing session (avoids flashing the login form)
+  const [checkingSession, setCheckingSession] = useState(true)
 
   const wrap: CSSProperties = { maxWidth: 1180, margin: '0 auto', width: '100%' }
+
+  // ── If the user already has a valid token, send them straight to the dashboard.
+  // We do this inside useEffect so it only runs on the client (localStorage is
+  // not available during SSR / the first render pass).
+  useEffect(() => {
+    const token = localStorage.getItem('biz_token')
+    if (token) {
+      router.replace(routes.dashboard)
+    } else {
+      setCheckingSession(false)
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -97,6 +112,9 @@ export default function Login() {
       setLoading(false)
     }
   }
+
+  // Don't render the login form while we're checking for an existing session
+  if (checkingSession) return null
 
   return (
     <main

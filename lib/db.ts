@@ -95,10 +95,12 @@ export const db = {
     return ser(await Customer.findByIdAndUpdate(id, data, { new: true }).lean())
   },
 
-  // ── Stamp requests (event table) ──
+  // ── Stamp / redeem requests (shared event table) ──
+  // `data.type` is 'stamp' (default) or 'redeem' — see IStampRequest in models.ts.
   async createStampRequest(data: any): Promise<Doc> {
     await dbConnect()
-    // Cancel any existing pending request for this customer
+    // Cancel any existing pending request for this customer (of either type —
+    // a customer should only ever have one open ask at a time).
     await StampRequest.updateMany(
       { customerId: data.customerId, status: 'pending' },
       { status: 'rejected', resolvedAt: new Date() }
@@ -109,6 +111,7 @@ export const db = {
   },
   async getPendingRequests(businessId: string): Promise<Doc[]> {
     await dbConnect()
+    // Returns BOTH stamp and redeem requests — callers split by `type`.
     const list = await StampRequest.find({ businessId, status: 'pending' }).sort({ createdAt: -1 }).lean()
     return list.map(r => ser(r)!)
   },
@@ -119,6 +122,15 @@ export const db = {
     if (billAmount !== undefined) update.billAmount = billAmount
     return ser(await StampRequest.findByIdAndUpdate(id, update, { new: true }).lean())
   },
+  /** Same lifecycle as resolveStampRequest, but for type:'redeem' docs — keeps
+   *  `savedAmount` a distinct field from a stamp request's `billAmount`. */
+  async resolveRedeemRequest(id: string, status: 'approved' | 'rejected', savedAmount?: number): Promise<Doc | null> {
+    if (!isId(id)) return null
+    await dbConnect()
+    const update: any = { status, resolvedAt: new Date() }
+    if (savedAmount !== undefined) update.savedAmount = savedAmount
+    return ser(await StampRequest.findByIdAndUpdate(id, update, { new: true }).lean())
+  },
   async getRecentActivity(businessId: string, limit = 20): Promise<Doc[]> {
     await dbConnect()
     const list = await StampRequest.find({ businessId, status: { $ne: 'pending' } })
@@ -127,6 +139,8 @@ export const db = {
   },
   async findPendingRequest(customerId: string): Promise<Doc | null> {
     await dbConnect()
+    // A customer only ever has one open request (stamp OR redeem) — see
+    // createStampRequest, which auto-cancels the prior one.
     return ser(await StampRequest.findOne({ customerId, status: 'pending' }).lean())
   },
   async getCustomerHistory(customerId: string, limit = 30): Promise<Doc[]> {

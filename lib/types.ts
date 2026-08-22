@@ -46,7 +46,13 @@ export interface StampRequest {
   customerPhone: string
   customerName?: string
   status: 'pending' | 'approved' | 'rejected'
+  /** Distinguishes a "give me a stamp" scan from a "let me redeem my reward" request.
+   *  Absent/undefined on older documents — always treat that as 'stamp'. */
+  type?: 'stamp' | 'redeem'
   billAmount?: number
+  /** Only set when type === 'redeem' and the business approves it — how much
+   *  the customer saved on this redemption. */
+  savedAmount?: number
   dayOfWeek: number
   hourOfDay: number
   createdAt: string
@@ -58,6 +64,7 @@ export interface WeeklyScanPoint {
   date: string
   label: string
   count: number
+  revenue?: number
 }
 
 export interface OwnerAnalyticsV1 {
@@ -70,4 +77,12 @@ export interface OwnerAnalyticsV1 {
   rejectionRate: number
   scansToday: number
   weeklyScans: WeeklyScanPoint[]
+  billingToday?: number
+  billingYesterday?: number
+  billingThisWeek?: number
+  billingThisMonth?: number
+  countToday?: number
+  countYesterday?: number
+  countThisWeek?: number
+  countThisMonth?: number
 }

@@ -3,9 +3,10 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   LayoutGrid, ClipboardList, Users, Star, Gift, BarChart3, Store, Settings as SettingsIcon,
-  ChevronDown, Menu, ArrowRight, ArrowUpRight, LogOut, Coffee, SlidersHorizontal, type LucideIcon,
+  ChevronDown, Menu, ArrowRight, ArrowUpRight, ArrowDownRight, LogOut, Coffee, SlidersHorizontal,
+  IndianRupee, Calendar, TrendingUp, CreditCard, type LucideIcon,
 } from 'lucide-react'
-import type { Business, Customer, StampRequest } from '@/lib/types'
+import type { Business, Customer, StampRequest, OwnerAnalyticsV1 } from '@/lib/types'
 
 /**
  * Orbitly — Owner Dashboard (redesigned to match the brand)
@@ -17,6 +18,7 @@ import type { Business, Customer, StampRequest } from '@/lib/types'
 interface DashData {
   business: Business
   stats: { totalCustomers: number; todayScans: number; totalRewards: number; returningRate: number }
+  analytics: OwnerAnalyticsV1
   customers: Customer[]
   pending: StampRequest[]
   activity: StampRequest[]
@@ -46,7 +48,7 @@ const NAV: ReadonlyArray<{ key: ViewKey; label: string; Icon: LucideIcon }> = [
   { key: 'customers', label: 'Customers', Icon: Users },
   { key: 'loyalty', label: 'Loyalty Program', Icon: Star },
   { key: 'rewards', label: 'Rewards', Icon: Gift },
-  { key: 'analytics', label: 'Analytics', Icon: BarChart3 },
+  { key: 'analytics', label: 'Billing & Sales', Icon: IndianRupee },
   { key: 'profile', label: 'Business Profile', Icon: Store },
   { key: 'settings', label: 'Settings', Icon: SettingsIcon },
 ]
@@ -100,13 +102,18 @@ export default function Dashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [authChecked, setAuthChecked] = useState(false)
   const [actionLoading, setActionLoading] = useState<string | null>(null)
   const [billAmounts, setBillAmounts] = useState<Record<string, string>>({})
+  const [savedAmounts, setSavedAmounts] = useState<Record<string, string>>({})
   const [settingsForm, setSettingsForm] = useState({ name: '', stampGoal: 3, minAmount: 200, rewardText: '', address: '' })
   const [settingsSaved, setSettingsSaved] = useState(false)
   const [qrUrl, setQrUrl] = useState('')
   const [toast, setToast] = useState<{ msg: string; type: 'success' | 'error' } | null>(null)
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  // Store token in a ref so fetchData can always read the latest value
+  // without it being a useCallback dependency (avoids redirect race on first render).
+  const tokenRef = useRef<string | null>(null)
 
   function showToast(msg: string, type: 'success' | 'error') {
     if (toastTimer.current) clearTimeout(toastTimer.current)
@@ -114,25 +121,48 @@ export default function Dashboard() {
     toastTimer.current = setTimeout(() => setToast(null), 3200)
   }
 
-  const token = typeof window !== 'undefined' ? localStorage.getItem('biz_token') : null
-
   const fetchData = useCallback(async () => {
+    const token = tokenRef.current
     if (!token) { router.push('/login'); return }
     try {
       const res = await fetch('/api/business', { headers: { Authorization: `Bearer ${token}` } })
-      if (res.status === 401) { router.push('/login'); return }
+      if (res.status === 401) {
+        localStorage.removeItem('biz_token')
+        router.push('/login')
+        return
+      }
       const d = await res.json()
       setSettingsForm(prev => prev.name ? prev : { name: d.business.name, stampGoal: d.business.stampGoal, minAmount: d.business.minAmount, rewardText: d.business.rewardText, address: d.business.address || '' })
       setData(d)
       setQrUrl(`${window.location.origin}/scan/${d.business.id}`)
     } catch { /* silent */ }
     finally { setLoading(false) }
-  }, [token, router])
+  }, [router])
 
-  useEffect(() => { fetchData() }, [fetchData])
-  useEffect(() => { const iv = setInterval(fetchData, 5000); return () => clearInterval(iv) }, [fetchData])
+  // ── Run ONCE after hydration to read the persisted token, then start fetching.
+  // This prevents a false redirect to /login on page reload because localStorage
+  // is only available after client-side hydration.
+  useEffect(() => {
+    const stored = localStorage.getItem('biz_token')
+    tokenRef.current = stored
+    setAuthChecked(true)
+    if (!stored) {
+      router.push('/login')
+    } else {
+      fetchData()
+    }
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Poll every 5 s, but only after auth has been confirmed.
+  useEffect(() => {
+    if (!authChecked || !tokenRef.current) return
+    const iv = setInterval(fetchData, 5000)
+    return () => clearInterval(iv)
+  }, [authChecked, fetchData])
 
   async function resolve(requestId: string, action: 'approved' | 'rejected') {
+    const token = tokenRef.current
     const bill = parseInt(billAmounts[requestId] || '0')
     if (action === 'approved' && bill < (data?.business.minAmount || 200)) return
     setActionLoading(requestId)
@@ -150,7 +180,29 @@ export default function Dashboard() {
     } finally { setActionLoading(null) }
   }
 
+  async function resolveRedeem(requestId: string, action: 'approved' | 'rejected') {
+    const token = tokenRef.current
+    const saved = parseInt(savedAmounts[requestId] || '0')
+    if (action === 'approved' && (isNaN(saved) || saved < 0)) return
+    setActionLoading(requestId)
+    const req = data?.pending.find(r => r.id === requestId)
+    try {
+      await fetch('/api/redeem', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ requestId, action, savedAmount: saved }),
+      })
+      await fetchData()
+      showToast(action === 'approved'
+        ? `Reward redeemed for ${req?.customerName || req?.customerPhone || 'customer'} (₹${saved} saved)`
+        : `Redemption declined for ${req?.customerName || req?.customerPhone || 'customer'}`, action === 'approved' ? 'success' : 'error')
+    } finally { setActionLoading(null) }
+  }
+
   async function redeem(customerId: string) {
+    const token = tokenRef.current
+    // Manual override — lets the owner redeem on the spot for a walk-in
+    // customer who didn't tap "Redeem" on their own screen.
     const amountStr = window.prompt('How much did the customer save today? (₹)')
     if (amountStr === null) return
     const savedAmount = parseInt(amountStr, 10)
@@ -168,6 +220,7 @@ export default function Dashboard() {
   }
 
   async function saveSettings() {
+    const token = tokenRef.current
     await fetch('/api/business', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -178,8 +231,11 @@ export default function Dashboard() {
     await fetchData()
   }
 
-  function signOut() { localStorage.removeItem('biz_token'); router.push('/login') }
+  function signOut() { localStorage.removeItem('biz_token'); tokenRef.current = null; router.push('/login') }
   function go(v: ViewKey) { setView(v); setSidebarOpen(false) }
+
+  // Don't render anything until we've read localStorage (avoids flicker/redirect race)
+  if (!authChecked) return null
 
   if (loading) return (
     <div style={{ minHeight: '100vh', display: 'flex', alignItems: 'center', justifyContent: 'center', background: PAGE }}>
@@ -194,6 +250,10 @@ export default function Dashboard() {
 
   const { business, stats, customers, pending, activity } = data
   const minAmt = business.minAmount
+  // Same event table, two flavors — split by type (older docs have no `type`,
+  // which always means a stamp request).
+  const stampPending = pending.filter(r => (r.type || 'stamp') === 'stamp')
+  const redeemPending = pending.filter(r => r.type === 'redeem')
   const totalStamps = customers.reduce((s, c) => s + (c.stamps || 0), 0)
   const avgStamps = customers.length ? Math.round(totalStamps / customers.length) : 0
   const statCards = [
@@ -312,12 +372,12 @@ export default function Dashboard() {
                     <SlidersHorizontal size={20} style={{ color: MUT }} />
                   </div>
 
-                  {pending.length === 0 ? (
+                  {stampPending.length === 0 ? (
                     <EmptyState title="All clear" body="No pending stamp requests right now." />
                   ) : (
                     <div>
-                      {pending.slice(0, 3).map((req, i) => (
-                        <RequestRow key={req.id} req={req} minAmt={minAmt} divider={i < Math.min(pending.length, 3) - 1}
+                      {stampPending.slice(0, 3).map((req, i) => (
+                        <RequestRow key={req.id} req={req} minAmt={minAmt} divider={i < Math.min(stampPending.length, 3) - 1}
                           bill={billAmounts[req.id] || ''} onBill={(v) => setBillAmounts(p => ({ ...p, [req.id]: v }))}
                           loading={actionLoading === req.id} onApprove={() => resolve(req.id, 'approved')} onReject={() => resolve(req.id, 'rejected')} />
                       ))}
@@ -358,18 +418,50 @@ export default function Dashboard() {
                   </div>
                 </div>
               </div>
+
+              {/* Redemption Requests — only takes up space on the dashboard when there's something to act on */}
+              {redeemPending.length > 0 && (
+                <div className="dash-card" style={{ padding: '24px 26px', marginTop: 22 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 18 }}>
+                    <h2 style={{ fontFamily: fontDisplay, margin: 0, fontSize: 20, fontWeight: 800, color: DARK }}>Redemption Requests</h2>
+                    <Gift size={20} style={{ color: MUT }} />
+                  </div>
+                  {redeemPending.slice(0, 3).map((req, i) => (
+                    <RedeemRequestRow key={req.id} req={req} rewardText={business.rewardText} divider={i < Math.min(redeemPending.length, 3) - 1}
+                      saved={savedAmounts[req.id] || ''} onSaved={(v) => setSavedAmounts(p => ({ ...p, [req.id]: v }))}
+                      loading={actionLoading === req.id} onApprove={() => resolveRedeem(req.id, 'approved')} onReject={() => resolveRedeem(req.id, 'rejected')} />
+                  ))}
+                  {redeemPending.length > 3 && (
+                    <button onClick={() => go('requests')} style={{ marginTop: 18, display: 'inline-flex', alignItems: 'center', gap: 7, background: 'none', border: 'none', cursor: 'pointer', fontFamily: fontBody, fontSize: 15, fontWeight: 700, color: authority, padding: 0 }}>
+                      View all requests <ArrowRight size={17} strokeWidth={2.4} />
+                    </button>
+                  )}
+                </div>
+              )}
             </>
           )}
 
           {/* -------------------- STAMP REQUESTS (full) -------------------- */}
           {view === 'requests' && (
             <>
+              {redeemPending.length > 0 && (
+                <div className="dash-card" style={{ padding: '24px 26px', marginBottom: 22 }}>
+                  <h2 style={{ fontFamily: fontDisplay, margin: '0 0 18px', fontSize: 20, fontWeight: 800, color: DARK }}>Redemption Requests</h2>
+                  {redeemPending.map((req, i) => (
+                    <RedeemRequestRow key={req.id} req={req} rewardText={business.rewardText} divider={i < redeemPending.length - 1}
+                      saved={savedAmounts[req.id] || ''} onSaved={(v) => setSavedAmounts(p => ({ ...p, [req.id]: v }))}
+                      loading={actionLoading === req.id} onApprove={() => resolveRedeem(req.id, 'approved')} onReject={() => resolveRedeem(req.id, 'rejected')} />
+                  ))}
+                </div>
+              )}
+
               <div className="dash-card" style={{ padding: '24px 26px' }}>
-                {pending.length === 0 ? (
+                <h2 style={{ fontFamily: fontDisplay, margin: '0 0 18px', fontSize: 20, fontWeight: 800, color: DARK }}>Stamp Requests</h2>
+                {stampPending.length === 0 ? (
                   <EmptyState title="All clear" body="No pending stamp requests right now." />
                 ) : (
-                  pending.map((req, i) => (
-                    <RequestRow key={req.id} req={req} minAmt={minAmt} divider={i < pending.length - 1}
+                  stampPending.map((req, i) => (
+                    <RequestRow key={req.id} req={req} minAmt={minAmt} divider={i < stampPending.length - 1}
                       bill={billAmounts[req.id] || ''} onBill={(v) => setBillAmounts(p => ({ ...p, [req.id]: v }))}
                       loading={actionLoading === req.id} onApprove={() => resolve(req.id, 'approved')} onReject={() => resolve(req.id, 'rejected')} />
                   ))
@@ -386,7 +478,12 @@ export default function Dashboard() {
                           <Avatar name={a.customerName} fallback={a.customerPhone} size={34} />
                           <div>
                             <span style={{ fontSize: 14.5, fontWeight: 600, color: DARK }}>{a.customerName || a.customerPhone}</span>
-                            {a.billAmount ? <span style={{ fontSize: 13, color: MUT, marginLeft: 8 }}>₹{a.billAmount}</span> : null}
+                            {a.type === 'redeem'
+                              ? (a.savedAmount ? <span style={{ fontSize: 13, color: MUT, marginLeft: 8 }}>₹{a.savedAmount} saved</span> : null)
+                              : (a.billAmount ? <span style={{ fontSize: 13, color: MUT, marginLeft: 8 }}>₹{a.billAmount}</span> : null)}
+                            <span style={{ fontSize: 11, fontWeight: 700, color: authority, background: lavenderTint, borderRadius: 999, padding: '2px 8px', marginLeft: 8, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                              {a.type === 'redeem' ? 'redeem' : 'stamp'}
+                            </span>
                           </div>
                         </div>
                         <span style={{ fontSize: 12.5, fontWeight: 700, padding: '3px 10px', borderRadius: 999, color: a.status === 'approved' ? GREEN : DANGER, background: a.status === 'approved' ? GREENBG : 'rgba(229,72,77,0.12)' }}>{a.status}</span>
@@ -490,11 +587,249 @@ export default function Dashboard() {
             </div>
           )}
 
+          {/* -------------------- BILLING & SALES -------------------- */}
+          {view === 'analytics' && data.analytics && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+              {/* Stats Highlights */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 18 }}>
+                {/* Today's Sales */}
+                <div className="dash-card" style={{ padding: '22px 24px', position: 'relative', overflow: 'hidden' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <span style={{ fontSize: 13.5, fontWeight: 600, color: MUT }}>Today's Sales</span>
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 34, height: 34, borderRadius: 10, background: 'rgba(22,163,74,0.08)' }}>
+                      <IndianRupee size={16} style={{ color: GREEN }} />
+                    </span>
+                  </div>
+                  <div style={{ fontFamily: fontDisplay, fontSize: 28, fontWeight: 800, color: DARK, letterSpacing: '-0.02em' }}>
+                    ₹{(data.analytics.billingToday || 0).toLocaleString('en-IN')}
+                  </div>
+                  <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 6, fontSize: 13 }}>
+                    {(() => {
+                      const today = data.analytics.billingToday || 0
+                      const yest = data.analytics.billingYesterday || 0
+                      const diff = today - yest
+                      const pct = yest ? Math.round((diff / yest) * 100) : 0
+                      if (pct > 0) {
+                        return (
+                          <>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, padding: '2px 8px', borderRadius: 999, background: GREENBG, color: GREEN, fontWeight: 700, fontSize: 12 }}>
+                              <ArrowUpRight size={13} strokeWidth={3} /> +{pct}%
+                            </span>
+                            <span style={{ color: MUT }}>vs yesterday</span>
+                          </>
+                        )
+                      } else if (pct < 0) {
+                        return (
+                          <>
+                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, padding: '2px 8px', borderRadius: 999, background: 'rgba(229,72,77,0.08)', color: DANGER, fontWeight: 700, fontSize: 12 }}>
+                              <ArrowDownRight size={13} strokeWidth={3} /> {pct}%
+                            </span>
+                            <span style={{ color: MUT }}>vs yesterday</span>
+                          </>
+                        )
+                      } else {
+                        return <span style={{ color: MUT, fontWeight: 600 }}>Equal to yesterday</span>
+                      }
+                    })()}
+                  </div>
+                  <div style={{ marginTop: 8, fontSize: 12, color: MUT }}>
+                    <strong>{data.analytics.countToday || 0}</strong> sales approved today
+                  </div>
+                </div>
+
+                {/* Yesterday's Sales */}
+                <div className="dash-card" style={{ padding: '22px 24px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <span style={{ fontSize: 13.5, fontWeight: 600, color: MUT }}>Yesterday's Sales</span>
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 34, height: 34, borderRadius: 10, background: 'rgba(107,113,133,0.08)' }}>
+                      <Calendar size={16} style={{ color: MUT }} />
+                    </span>
+                  </div>
+                  <div style={{ fontFamily: fontDisplay, fontSize: 28, fontWeight: 800, color: DARK, letterSpacing: '-0.02em' }}>
+                    ₹{(data.analytics.billingYesterday || 0).toLocaleString('en-IN')}
+                  </div>
+                  <div style={{ marginTop: 10, fontSize: 13, color: MUT }}>
+                    <strong>{data.analytics.countYesterday || 0}</strong> transactions yesterday
+                  </div>
+                </div>
+
+                {/* Weekly Sales */}
+                <div className="dash-card" style={{ padding: '22px 24px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <span style={{ fontSize: 13.5, fontWeight: 600, color: MUT }}>This Week</span>
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 34, height: 34, borderRadius: 10, background: 'rgba(109,40,217,0.08)' }}>
+                      <TrendingUp size={16} style={{ color: authority }} />
+                    </span>
+                  </div>
+                  <div style={{ fontFamily: fontDisplay, fontSize: 28, fontWeight: 800, color: DARK, letterSpacing: '-0.02em' }}>
+                    ₹{(data.analytics.billingThisWeek || 0).toLocaleString('en-IN')}
+                  </div>
+                  <div style={{ marginTop: 10, fontSize: 13, color: MUT }}>
+                    <strong>{data.analytics.countThisWeek || 0}</strong> transactions last 7 days
+                  </div>
+                </div>
+
+                {/* Monthly Sales */}
+                <div className="dash-card" style={{ padding: '22px 24px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                    <span style={{ fontSize: 13.5, fontWeight: 600, color: MUT }}>This Month</span>
+                    <span style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 34, height: 34, borderRadius: 10, background: 'rgba(124,58,237,0.08)' }}>
+                      <CreditCard size={16} style={{ color: vivid }} />
+                    </span>
+                  </div>
+                  <div style={{ fontFamily: fontDisplay, fontSize: 28, fontWeight: 800, color: DARK, letterSpacing: '-0.02em' }}>
+                    ₹{(data.analytics.billingThisMonth || 0).toLocaleString('en-IN')}
+                  </div>
+                  <div style={{ marginTop: 10, fontSize: 13, color: MUT }}>
+                    <strong>{data.analytics.countThisMonth || 0}</strong> transactions last 30 days
+                  </div>
+                </div>
+              </div>
+
+              {/* Chart and Detail Row */}
+              <div className="dash-grid" style={{ marginTop: 0 }}>
+                {/* Custom Daily Sales Chart */}
+                <div className="dash-card" style={{ padding: '24px 26px' }}>
+                  <h3 style={{ fontFamily: fontDisplay, margin: '0 0 16px', fontSize: 18, fontWeight: 800, color: DARK }}>Last 7 Days Sales Trend</h3>
+                  
+                  {/* Chart Visualizer */}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 14, margin: '10px 0' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', height: 200, paddingBottom: 10, borderBottom: `1.5px solid ${LINE}`, gap: 10 }}>
+                      {data.analytics.weeklyScans.map((day: any) => {
+                        const maxRev = Math.max(...data.analytics.weeklyScans.map((d: any) => d.revenue || 0), 1)
+                        const pctHeight = day.revenue ? Math.round((day.revenue / maxRev) * 100) : 0
+                        return (
+                          <div key={day.date} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', height: '100%', justifyContent: 'flex-end', position: 'relative' }} className="chart-bar-group">
+                            <div className="chart-bar-tooltip" style={{
+                              position: 'absolute', bottom: `${pctHeight + 6}%`, background: DARK, color: '#fff', padding: '6px 10px', borderRadius: 8, fontSize: 11,
+                              fontWeight: 700, pointerEvents: 'none', transition: 'all 0.15s ease', opacity: 0, zIndex: 100, whiteSpace: 'nowrap',
+                              boxShadow: '0 4px 10px rgba(0,0,0,0.15)'
+                            }}>
+                              ₹{(day.revenue || 0).toLocaleString('en-IN')} ({day.count} scans)
+                            </div>
+                            <div style={{
+                              width: '80%', maxWidth: 40, height: `${pctHeight}%`, background: `linear-gradient(180deg, ${vivid}, ${authority})`,
+                              borderRadius: '6px 6px 0 0', cursor: 'pointer', transition: 'height 0.3s ease, transform 0.2s ease', position: 'relative'
+                            }} className="chart-bar" />
+                            <span style={{ fontSize: 12, fontWeight: 700, color: MUT, marginTop: 8 }}>{day.label}</span>
+                          </div>
+                        )
+                      })}
+                    </div>
+                  </div>
+                  
+                  {/* List breakdown */}
+                  <div style={{ display: 'grid', gap: 8, marginTop: 20 }}>
+                    {data.analytics.weeklyScans.map((day: any) => (
+                      <div key={day.date} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 14px', borderRadius: 10, background: PAGE }}>
+                        <span style={{ fontSize: 14, fontWeight: 700, color: DARK }}>{day.label} ({day.date})</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                          <span style={{ fontSize: 13, color: MUT }}>{day.count} customer visits</span>
+                          <span style={{ fontSize: 14, fontWeight: 800, color: authority }}>₹{(day.revenue || 0).toLocaleString('en-IN')}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Additional POS Metrics / Ticket details */}
+                <div className="dash-card" style={{ padding: '24px 26px', display: 'flex', flexDirection: 'column', gap: 20 }}>
+                  <h3 style={{ fontFamily: fontDisplay, margin: 0, fontSize: 18, fontWeight: 800, color: DARK }}>Sales Efficiency</h3>
+
+                  {/* Avg ticket */}
+                  <div style={{ background: lavenderTint, borderRadius: 16, padding: '18px' }}>
+                    <div style={{ fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: authority, marginBottom: 6 }}>Average Order Value (AOV)</div>
+                    <div style={{ fontSize: 24, fontWeight: 800, color: DARK }}>₹{data.analytics.avgBill || 0}</div>
+                    <p style={{ margin: '4px 0 0', fontSize: 13, color: MUT }}>Mean billing amount across all approved stamps.</p>
+                  </div>
+
+                  {/* Stamp thresholds */}
+                  <div style={{ border: `1px solid ${LINE}`, borderRadius: 16, padding: '16px 18px' }}>
+                    <div style={{ fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: MUT, marginBottom: 6 }}>Loyalty Stamp Settings</div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: `1px solid ${LINE}` }}>
+                      <span style={{ fontSize: 14, color: MUT }}>Minimum Bill Limit:</span>
+                      <strong style={{ fontSize: 14, color: DARK }}>₹{business.minAmount}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0 0' }}>
+                      <span style={{ fontSize: 14, color: MUT }}>Target Stamp Goal:</span>
+                      <strong style={{ fontSize: 14, color: DARK }}>{business.stampGoal} Visits</strong>
+                    </div>
+                  </div>
+
+                  {/* Life time statistics */}
+                  <div style={{ border: `1px solid ${LINE}`, borderRadius: 16, padding: '16px 18px' }}>
+                    <div style={{ fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.06em', color: MUT, marginBottom: 6 }}>Lifetime Revenue Generated</div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0', borderBottom: `1px solid ${LINE}` }}>
+                      <span style={{ fontSize: 14, color: MUT }}>Total Sales:</span>
+                      <strong style={{ fontSize: 14, color: GREEN }}>₹{(data.analytics.totalSpend || 0).toLocaleString('en-IN')}</strong>
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', padding: '8px 0 0' }}>
+                      <span style={{ fontSize: 14, color: MUT }}>Total Customer Discounts:</span>
+                      <strong style={{ fontSize: 14, color: DANGER }}>₹{(data.analytics.totalSaved || 0).toLocaleString('en-IN')}</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Transactions Ledger */}
+              <div className="dash-card" style={{ padding: '24px 26px' }}>
+                <h3 style={{ fontFamily: fontDisplay, margin: '0 0 16px', fontSize: 18, fontWeight: 800, color: DARK }}>Recent Sales Ledger</h3>
+                {(() => {
+                  const sales = activity.filter(a => (a.type || 'stamp') === 'stamp' && a.status === 'approved')
+                  if (sales.length === 0) {
+                    return <EmptyState title="No transactions yet" body="Approved stamp transactions will appear in this ledger." />
+                  }
+                  return (
+                    <div style={{ overflowX: 'auto' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', minWidth: 600 }}>
+                        <thead>
+                          <tr style={{ borderBottom: `1.5px solid ${LINE}` }}>
+                            <th style={{ textAlign: 'left', padding: '10px 12px', fontSize: 11, fontWeight: 800, textTransform: 'uppercase', color: MUT }}>Customer</th>
+                            <th style={{ textAlign: 'left', padding: '10px 12px', fontSize: 11, fontWeight: 800, textTransform: 'uppercase', color: MUT }}>Date & Time</th>
+                            <th style={{ textAlign: 'left', padding: '10px 12px', fontSize: 11, fontWeight: 800, textTransform: 'uppercase', color: MUT }}>Stamps Issued</th>
+                            <th style={{ textAlign: 'right', padding: '10px 12px', fontSize: 11, fontWeight: 800, textTransform: 'uppercase', color: MUT }}>Bill Amount</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {sales.slice(0, 10).map((a, i) => (
+                            <tr key={a.id} style={{ borderBottom: i < sales.length - 1 ? `1px solid ${LINE}` : 'none' }}>
+                              <td style={{ padding: '12px 12px' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                                  <Avatar name={a.customerName} fallback={a.customerPhone} size={32} />
+                                  <div>
+                                    <div style={{ fontSize: 14, fontWeight: 700, color: DARK }}>{a.customerName || 'Customer'}</div>
+                                    <div style={{ fontSize: 11.5, color: MUT }}>{a.customerPhone}</div>
+                                  </div>
+                                </div>
+                              </td>
+                              <td style={{ padding: '12px 12px', fontSize: 13, color: DARK }}>
+                                {new Date(a.resolvedAt || a.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })} at{' '}
+                                {new Date(a.resolvedAt || a.createdAt).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}
+                              </td>
+                              <td style={{ padding: '12px 12px' }}>
+                                <span style={{ background: lavenderTint, color: authority, padding: '3px 9px', borderRadius: 8, fontSize: 12, fontWeight: 700 }}>
+                                  +1 Stamp
+                                </span>
+                              </td>
+                              <td style={{ padding: '12px 12px', textAlign: 'right', fontSize: 14, fontWeight: 800, color: GREEN }}>
+                                + ₹{(a.billAmount || 0).toLocaleString('en-IN')}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )
+                })()}
+              </div>
+            </div>
+          )}
+
           {/* -------------------- PLACEHOLDERS -------------------- */}
-          {(view === 'loyalty' || view === 'rewards' || view === 'analytics') && (
+          {(view === 'loyalty' || view === 'rewards') && (
             <div className="dash-card" style={{ padding: '64px 24px', textAlign: 'center' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 56, height: 56, margin: '0 auto 14px', borderRadius: 16, background: lavenderTint }}>
-                {view === 'loyalty' ? <Star size={26} style={{ color: authority }} /> : view === 'rewards' ? <Gift size={26} style={{ color: authority }} /> : <BarChart3 size={26} style={{ color: authority }} />}
+                {view === 'loyalty' ? <Star size={26} style={{ color: authority }} /> : <Gift size={26} style={{ color: authority }} />}
               </div>
               <div style={{ fontFamily: fontDisplay, fontSize: 19, fontWeight: 800, color: DARK }}>{heading}</div>
               <div style={{ fontSize: 14.5, color: MUT, marginTop: 6 }}>This section is coming soon.</div>
@@ -523,16 +858,47 @@ function RequestRow({ req, minAmt, divider, bill, onBill, loading, onApprove, on
         </div>
       </div>
 
-      <div className="dash-req-bill">
-        <span style={{ fontSize: 14, color: MUT }}>Bill Amount: ₹</span>
+      <div className="dash-req-bill" style={{ whiteSpace: 'nowrap' }}>
+        <span style={{ fontSize: 14, color: MUT, whiteSpace: 'nowrap' }}>Bill Amount: ₹</span>
         <input className="dash-bill-input" type="number" inputMode="numeric" min={0} placeholder={`${minAmt}`} value={bill} onChange={e => onBill(e.target.value)} />
         {amt > 0 && (qualifies
-          ? <span style={{ fontSize: 12, fontWeight: 600, color: GREEN }}>✓</span>
-          : <span style={{ fontSize: 12, fontWeight: 600, color: DANGER }}>&lt; ₹{minAmt}</span>)}
+          ? <span style={{ fontSize: 12, fontWeight: 600, color: GREEN, whiteSpace: 'nowrap' }}>✓</span>
+          : <span style={{ fontSize: 12, fontWeight: 600, color: DANGER, whiteSpace: 'nowrap' }}>&lt; ₹{minAmt}</span>)}
       </div>
 
       <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
         <button className="dash-approve" onClick={onApprove} disabled={!qualifies || loading}>{loading ? '…' : 'Approve'}</button>
+        <button className="dash-reject" onClick={onReject} disabled={loading}>Reject</button>
+      </div>
+    </div>
+  )
+}
+
+/** Same row shape as RequestRow, but for a "customer wants to redeem their
+ *  reward" request: an amount-saved input instead of a bill input, and the
+ *  reward text shown up front so the cashier knows what they're honoring. */
+function RedeemRequestRow({ req, rewardText, divider, saved, onSaved, loading, onApprove, onReject }: {
+  req: StampRequest; rewardText: string; divider: boolean; saved: string; onSaved: (v: string) => void; loading: boolean; onApprove: () => void; onReject: () => void
+}) {
+  const amt = parseInt(saved || '0')
+  const valid = saved !== '' && !isNaN(amt) && amt >= 0
+  return (
+    <div className="dash-req" style={{ borderBottom: divider ? `1px solid ${LINE}` : 'none' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
+        <Avatar name={req.customerName} fallback={req.customerPhone} size={42} />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 15, fontWeight: 700, color: DARK }}>{req.customerName || 'Customer'}</div>
+          <div style={{ fontSize: 13, color: MUT }}>Wants to redeem: <strong style={{ color: authority }}>{rewardText}</strong> · {timeAgo(req.createdAt)}</div>
+        </div>
+      </div>
+
+      <div className="dash-req-bill" style={{ whiteSpace: 'nowrap' }}>
+        <span style={{ fontSize: 14, color: MUT, whiteSpace: 'nowrap' }}>Saved: ₹</span>
+        <input className="dash-bill-input" type="number" inputMode="numeric" min={0} placeholder="0" value={saved} onChange={e => onSaved(e.target.value)} />
+      </div>
+
+      <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
+        <button className="dash-approve" onClick={onApprove} disabled={!valid || loading}>{loading ? '…' : 'Approve'}</button>
         <button className="dash-reject" onClick={onReject} disabled={loading}>Reject</button>
       </div>
     </div>
@@ -621,7 +987,7 @@ function DashStyles() {
       .dash-settings { display:grid; grid-template-columns:1fr; gap:22px; }
 
       .dash-req { display:flex; align-items:center; gap:16px; padding:16px 2px; flex-wrap:wrap; }
-      .dash-req-bill { display:flex; align-items:center; gap:6px; margin-left:auto; }
+      .dash-req-bill { display:flex; align-items:center; gap:6px; margin-left:auto; white-space:nowrap; flex-shrink:0; }
       .dash-bill-input { width:74px; padding:7px 10px; border:1px solid ${LINE}; border-radius:9px; font-size:14px; font-family:${fontBody}; color:${DARK}; outline:none; }
       .dash-bill-input:focus { border-color:${authority}; box-shadow:0 0 0 3px rgba(124,58,237,0.15); }
 
@@ -637,6 +1003,9 @@ function DashStyles() {
       .dash-grad { padding:12px 22px; border-radius:12px; border:none; cursor:pointer; font-family:${fontDisplay}; font-size:15px; font-weight:700; color:#fff; background:linear-gradient(120deg, ${authority}, ${vivid}); box-shadow:0 12px 28px -12px rgba(124,58,237,0.55); }
       .dash-outline { display:inline-block; width:100%; padding:11px; border-radius:11px; border:1px solid ${authority}; color:${authority}; background:#fff; text-decoration:none; font-size:14px; font-weight:600; box-sizing:border-box; }
       .dash-outline:hover { background:${lavenderTint}; }
+
+      .chart-bar-group:hover .chart-bar-tooltip { opacity: 1 !important; transform: translateY(-4px); }
+      .chart-bar:hover { transform: scaleY(1.03); filter: brightness(1.15); box-shadow: 0 4px 12px rgba(124,58,237,0.3); }
 
       @media (min-width:1000px) {
         .dash-grid { grid-template-columns:1fr 400px; }
